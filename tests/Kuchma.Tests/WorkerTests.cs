@@ -123,6 +123,32 @@ public class WorkerTests : IDisposable
         Assert.Equal(0, TelegramClient.SentMessageId(result, 456));
     }
 
+    [Fact]
+    public async Task CaptionsAreReusedForIdenticalBytesOnlyWithinAllowedChat()
+    {
+        var options = Options with { Ollama = new() { Enabled = true, AllowedChatIds = [-1, -2] } };
+        using var store = new Store(Database);
+        var source = new Source();
+        var worker = new Worker(options, store, source);
+        await worker.RunOnceAsync(source.Chats, default);
+        source.Posts[-1].AddRange([PhotoPost(1), PhotoPost(2)]);
+        source.Posts[-2].Add(PhotoPost(1));
+        await worker.RunOnceAsync(source.Chats, default);
+        var firstChat = options.Ollama with { AllowedChatIds = [-1] };
+        Assert.Empty(store.PendingAnalysis(new(), folder.FullName));
+        var one = Assert.Single(store.PendingAnalysis(firstChat, folder.FullName));
+        Assert.Equal(-1, one.ChatId);
+        store.CompleteAnalysis(one, new("A blue square", ""));
+        source.Posts[-1].Add(PhotoPost(3));
+        await worker.RunOnceAsync(source.Chats, default);
+        Assert.Empty(store.PendingAnalysis(firstChat, folder.FullName));
+        Assert.Equal(-2, Assert.Single(store.PendingAnalysis(options.Ollama, folder.FullName)).ChatId);
+        var different = new ImagePost(-1, 4, 77, null, DateTime.UtcNow, "other.jpg");
+        var sameVisual = ImageMatcher.Compute(one.Path) with { Sha256 = [2] };
+        store.Record(different, sameVisual, null, analyze: true);
+        Assert.Single(store.PendingAnalysis(firstChat, folder.FullName));
+    }
+
     private static Message PhotoPost(int id, long album = 0) => new()
     {
         id = id, grouped_id = album, date = DateTime.UtcNow,

@@ -30,7 +30,15 @@ try
     if (mode == "--login") return 0;
     using var store = new Store(settings.Storage.Database);
     var worker = new Worker(settings, store, telegram);
-    return await worker.RunOnceAsync(chats, ct) ? 0 : 1;
+    bool success = await worker.RunOnceAsync(chats, ct);
+    if (settings.Ollama.Enabled)
+    {
+        using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(3) };
+        var client = new OllamaClient(http, settings.Ollama);
+        var batch = store.PendingAnalysis(settings.Ollama, settings.Storage.Images);
+        await client.ProcessBatchAsync(batch, store.CompleteAnalysis, ct);
+    }
+    return success ? 0 : 1;
 }
 catch (OperationCanceledException) when (ct.IsCancellationRequested)
 {

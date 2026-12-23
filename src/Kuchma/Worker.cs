@@ -99,7 +99,8 @@ internal sealed class Worker(Settings settings, Store store, ITelegram telegram)
             var match = best?.Score >= settings.Matching.SimilarityThreshold ? best : null;
             Console.WriteLine($"{chatId}/{message.id} quality={hash.Quality} earlier={best?.MessageId} " +
                 $"distance={best?.Distance} similarity={best?.Score:F2} match={match != null} history={history}");
-            store.Record(image, hash, match, settings.Reply.Enabled && !history);
+            bool analyze = settings.Ollama.Enabled && settings.Ollama.AllowedChatIds.Contains(chatId);
+            store.Record(image, hash, match, settings.Reply.Enabled && !history, analyze);
         }
         finally
         {

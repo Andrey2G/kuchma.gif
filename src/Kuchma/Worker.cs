@@ -55,9 +55,26 @@ internal sealed class Worker(Settings settings, Store store, ITelegram telegram)
 
     private async Task ProcessAsync(long chatId, MessageBase record, bool history, CancellationToken ct)
     {
-        if (record is not Message message || !TelegramClient.IsImage(message))
+        if (record is not Message message)
         {
             store.Advance(chatId, record.ID);
+            return;
+        }
+
+        var links = TelegramClient.ExtractLinks(message);
+        long? albumId = message.grouped_id == 0 ? null : message.grouped_id;
+        bool allowReply = settings.Reply.Enabled && !history;
+        void SaveText()
+        {
+            if (links.Length == 0)
+                store.Advance(chatId, message.id);
+            else
+                store.RecordLinks(new Post(chatId, message.id, albumId, message.date), links, allowReply);
+        }
+
+        if (!TelegramClient.IsImage(message))
+        {
+            SaveText();
             return;
         }
 
@@ -85,17 +102,16 @@ internal sealed class Worker(Settings settings, Store store, ITelegram telegram)
             catch (InvalidDataException)
             {
                 Console.Error.WriteLine($"Skipping invalid or unsupported image {chatId}/{message.id}.");
-                store.Advance(chatId, message.id);
+                SaveText();
                 return;
             }
             File.Move(temp, path, overwrite: true);
-            var image = new ImagePost(chatId, message.id, mediaId, message.grouped_id == 0 ? null : message.grouped_id,
-                message.date, relative);
+            var image = new ImagePost(chatId, message.id, mediaId, albumId, message.date, relative);
             var best = store.FindBest(image, hash, settings.Matching.MinimumQuality);
             var match = best?.Score >= settings.Matching.SimilarityThreshold ? best : null;
             Console.WriteLine($"{chatId}/{message.id} quality={hash.Quality} earlier={best?.MessageId} " +
                 $"distance={best?.Distance} similarity={best?.Score:F2} match={match != null} history={history}");
-            store.Record(image, hash, match, settings.Reply.Enabled && !history, settings.Ollama.Enabled);
+            store.Record(image, hash, match, allowReply, settings.Ollama.Enabled, links);
         }
         finally
         {

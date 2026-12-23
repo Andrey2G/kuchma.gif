@@ -3,6 +3,7 @@ using Microsoft.Data.Sqlite;
 namespace Kuchma;
 
 internal sealed record Checkpoint(int LastId, int Boundary);
+internal record Post(long ChatId, int MessageId, long? AlbumId, DateTime PostedAt);
 
 internal sealed partial class Store : IDisposable
 {
@@ -49,6 +50,25 @@ internal sealed partial class Store : IDisposable
             CREATE INDEX IF NOT EXISTS ix_hash ON images(chat_id, sha256);
             CREATE UNIQUE INDEX IF NOT EXISTS ix_album_reply
                 ON images(chat_id, album_id) WHERE random_id IS NOT NULL AND album_id IS NOT NULL;
+            CREATE TABLE IF NOT EXISTS links (
+                chat_id INTEGER NOT NULL REFERENCES chats(chat_id),
+                message_id INTEGER NOT NULL,
+                url TEXT NOT NULL COLLATE BINARY,
+                album_id INTEGER,
+                posted_at TEXT NOT NULL,
+                first_seen_id INTEGER,
+                is_repeat INTEGER NOT NULL,
+                reply_status TEXT NOT NULL DEFAULT 'skipped',
+                random_id INTEGER,
+                sent_message_id INTEGER,
+                PRIMARY KEY(chat_id, url, message_id)
+            );
+            CREATE UNIQUE INDEX IF NOT EXISTS ix_link_reply
+                ON links(chat_id, message_id) WHERE random_id IS NOT NULL;
+            CREATE UNIQUE INDEX IF NOT EXISTS ix_link_album_reply
+                ON links(chat_id, album_id) WHERE random_id IS NOT NULL AND album_id IS NOT NULL;
+            CREATE INDEX IF NOT EXISTS ix_pending_links
+                ON links(chat_id, message_id) WHERE reply_status='pending';
             """);
         schema.ExecuteNonQuery();
     }

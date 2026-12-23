@@ -1,31 +1,45 @@
+using Microsoft.Data.Sqlite;
+
 namespace Kuchma;
 
 internal sealed record PendingReply(long ChatId, int MessageId, long RandomId, double Score, int FirstSeenId,
-    bool IsRepeat);
+    bool IsRepeat, bool IsLink = false);
 
 internal sealed partial class Store
 {
-    private bool AlreadyQueued(ImagePost image)
+    private long? NewReplyId(Post post, SqliteTransaction transaction)
     {
-        if (image.AlbumId is null) return false;
         using var query = Command("""
-            SELECT 1 FROM images WHERE chat_id=$chat AND album_id=$album AND random_id IS NOT NULL LIMIT 1
-            """, ("$chat", image.ChatId), ("$album", image.AlbumId));
-        return query.ExecuteScalar() is not null;
+            SELECT 1 FROM images WHERE chat_id=$chat AND random_id IS NOT NULL
+                AND (message_id=$message OR album_id=$album)
+            UNION ALL
+            SELECT 1 FROM links WHERE chat_id=$chat AND random_id IS NOT NULL
+                AND (message_id=$message OR album_id=$album)
+            LIMIT 1
+            """, ("$chat", post.ChatId), ("$message", post.MessageId), ("$album", post.AlbumId));
+        query.Transaction = transaction;
+        return query.ExecuteScalar() is null ? Random.Shared.NextInt64(1, long.MaxValue) : null;
     }
 
     public IReadOnlyList<PendingReply> PendingReplies(long chatId, MatchingSettings matching)
     {
         using var query = Command("""
-            SELECT id, message_id, random_id, similarity FROM images
-            WHERE chat_id=$chat AND reply_status='pending' ORDER BY message_id
+            SELECT id, message_id, random_id, similarity, NULL, NULL FROM images
+            WHERE chat_id=$chat AND reply_status='pending'
+            UNION ALL
+            SELECT NULL, message_id, random_id, 100.0, first_seen_id, is_repeat FROM links
+            WHERE chat_id=$chat AND reply_status='pending'
+            ORDER BY message_id
             """, ("$chat", chatId));
         using var rows = query.ExecuteReader();
         var replies = new List<PendingReply>();
         while (rows.Read())
         {
-            var (first, repeat) = PreviousPosts(rows.GetInt64(0), matching);
-            replies.Add(new(chatId, rows.GetInt32(1), rows.GetInt64(2), rows.GetDouble(3), first, repeat));
+            bool isLink = rows.IsDBNull(0);
+            var (first, repeat) = isLink
+                ? (rows.GetInt32(4), rows.GetBoolean(5))
+                : PreviousPosts(rows.GetInt64(0), matching);
+            replies.Add(new(chatId, rows.GetInt32(1), rows.GetInt64(2), rows.GetDouble(3), first, repeat, isLink));
         }
         return replies;
     }
@@ -66,8 +80,9 @@ internal sealed partial class Store
     public void CompleteReply(PendingReply reply, int? sentId)
     {
         // A successful response may omit the assigned message ID. Only null means posting was forbidden.
-        using var update = Command("""
-            UPDATE images SET reply_status=$status, sent_message_id=$sent
+        string table = reply.IsLink ? "links" : "images";
+        using var update = Command($"""
+            UPDATE {table} SET reply_status=$status, sent_message_id=$sent
             WHERE chat_id=$chat AND message_id=$message AND random_id=$random
             """, ("$status", sentId is null ? "skipped" : "sent"), ("$sent", sentId is > 0 ? sentId : null),
             ("$chat", reply.ChatId), ("$message", reply.MessageId), ("$random", reply.RandomId));

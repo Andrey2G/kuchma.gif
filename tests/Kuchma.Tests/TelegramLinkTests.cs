@@ -28,6 +28,20 @@ public class TelegramLinkTests
     }
 
     [Fact]
+    public void KeepsMixedLinksInTextOrderAndPreservesNestedDestinationParameters()
+    {
+        const string first = "www.example.org/story";
+        const string second = "news.example/out?next=https://t.me/News/42";
+        const string label = "https://display.example";
+        var message = new Message
+        {
+            message = $"{first} {label} {first}",
+            entities = [new MessageEntityTextUrl { offset = first.Length + 1, length = label.Length, url = second }]
+        };
+        Assert.Equal([first, second], TelegramClient.ExtractLinks(message));
+    }
+
+    [Fact]
     public void DeduplicationPreservesCaseQueriesFragmentsAndTrailingSlashes()
     {
         string[] urls = ["https://news.ua/A", "https://news.ua/a", "https://news.ua/A/",

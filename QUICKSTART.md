@@ -27,7 +27,7 @@ In `appsettings.json`, replace the sample `Telegram.Chats` array with your [sign
 | --- | --- | --- |
 | `Telegram.DeviceModel` | `kuchma.gif` | Device label in Telegram → Settings → Devices. |
 | `Telegram.PollingIntervalSeconds` | `60` | Use `120` to check every two minutes. |
-| `Matching.SimilarityThreshold` | `95` | Minimum similarity in percent. Higher values require a closer match. |
+| `Matching.SimilarityThreshold` | `95` | Minimum image similarity in percent. Links always require an exact match. |
 | `Matching.MinimumQuality` | `50` | Minimum fingerprint quality for comparing visually similar images. |
 | `Storage.RetentionDays` | `30` | Days to keep downloaded images. Set `0` to keep them indefinitely. |
 
@@ -43,7 +43,9 @@ dotnet run --project src/Kuchma -- --once
 
 The first poll of each new chat saves the latest message ID (or `0` for an empty chat) and skips existing messages. Later polls process only newer messages.
 
-Have **another account** send the same image file twice in separate messages to one configured chat. Run `--once` again and look for `match=True` on the second copy.
+Have **another account** send the same image or URL (for example, `https://example.org/news/42`) twice in separate messages to one configured chat. Run `--once` again and look for `match=True` on the second post.
+
+Kuchma compares URLs in messages and captions exactly as posted, including case, query parameters, and fragments. For linked text it uses the destination URL. It stores URLs locally without opening them.
 
 ## 5. Enable optional features
 
@@ -69,7 +71,7 @@ curl -fsS http://localhost:11434/api/tags
 
 Set `Ollama.Enabled` to `true` to describe images and extract text in every chat listed in `Telegram.Chats`. Check [Telegram's terms](https://telegram.org/tos/content-licensing) before enabling it.
 
-**Custom replies.** Kuchma counts posts separately in each chat. An album counts as one post.
+**Custom replies.** Kuchma sends at most one reply per message or album. When both an image and links match in a message, the image takes priority. Otherwise the first repeated link determines the reply.
 
 - **First repost** — Put one or more GIFs in `assets/`. Kuchma picks one at random from `Reply.Animations`. This folder takes precedence over the older `Reply.Animation` file setting.
 - **Third appearance and later** — Kuchma sends the MP4 with sound from `Reply.RepeatVideo` (default `assets/kuchma.mp4`).

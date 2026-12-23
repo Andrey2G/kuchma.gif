@@ -169,6 +169,117 @@ public class WorkerTests : IDisposable
     }
 
     [Fact]
+    public async Task ExactLinksUseTheSameReplyMediaAndSurviveRestartWithoutDownloadingAnything()
+    {
+        const string url = "https://news.example/Story?edition=1#top";
+        var gif = Path.Combine(folder.FullName, "first.gif");
+        File.WriteAllBytes(gif, []);
+        var options = Options with
+        {
+            Reply = new() { Enabled = true, Animations = folder.FullName, Template = "{similarity}% {first_seen}" },
+            Ollama = new() { Enabled = true }
+        };
+        var source = new Source { FailDownload = true, FailReply = true };
+        source.Posts[-1].Add(new Message { id = 1, message = url });
+        using (var store = new Store(Database))
+        {
+            var worker = new Worker(options, store, source);
+            Assert.True(await worker.RunOnceAsync(source.Chats, default));
+            source.Posts[-1].AddRange([
+                new Message { id = 2, message = $"{url} {url}" },
+                new Message { id = 3, message = url.Replace("Story", "story") },
+                new Message { id = 4, message = url.Replace("edition=1", "edition=2") },
+                new Message { id = 5, message = url.Replace("#top", "#bottom") }
+            ]);
+            source.Posts[-2].Add(new Message { id = 1, message = url });
+            Assert.True(await worker.RunOnceAsync(source.Chats, default));
+            Assert.Empty(source.Attempts);
+            source.Posts[-1].Add(new Message
+            {
+                id = 6, message = "news",
+                entities = [new MessageEntityTextUrl { offset = 0, length = 4, url = url }]
+            });
+            Assert.False(await worker.RunOnceAsync(source.Chats, default));
+            var first = Assert.Single(source.Attempts);
+            Assert.Equal((-1L, 6, "100% #2", gif), (first.Chat, first.Id, first.Caption, first.Media));
+            Assert.Equal(6, store.ReadCheckpoint(-1)?.LastId);
+            Assert.Empty(store.PendingAnalysis(options));
+        }
+        source.FailReply = false;
+        source.Posts[-1].Add(new Message { id = 7, message = url });
+        using var reopened = new Store(Database);
+        var resumed = new Worker(options, reopened, source);
+        Assert.True(await resumed.RunOnceAsync(source.Chats, default));
+        Assert.True(await resumed.RunOnceAsync(source.Chats, default));
+        Assert.Equal(3, source.Attempts.Count);
+        Assert.Equal(source.Attempts[0], source.Attempts[1]);
+        var third = source.Attempts[2];
+        Assert.Equal((7, "100% #2", options.Reply.RepeatVideo), (third.Id, third.Caption, third.Media));
+        Assert.Empty(reopened.PendingReplies(-1, options.Matching));
+    }
+
+    [Fact]
+    public async Task ImageAndCaptionLinksShareOneCheckpointAndOneReplyPerMessage()
+    {
+        const string news = "https://news.example/article";
+        const string channel = "https://t.me/News/42";
+        var source = new Source { FailDownload = true, FailReply = true };
+        var options = Options with { Reply = new() { Enabled = true, Animations = folder.FullName } };
+        File.WriteAllBytes(Path.Combine(folder.FullName, "a.gif"), []);
+        using var store = new Store(Database);
+        var worker = new Worker(options, store, source);
+        await worker.RunOnceAsync(source.Chats, default);
+        source.Posts[-1].Add(new Message { id = 1, message = news });
+        var photo = PhotoPost(2);
+        photo.message = news;
+        source.Posts[-1].Add(photo);
+        Assert.False(await worker.RunOnceAsync(source.Chats, default));
+        Assert.Equal(1, store.ReadCheckpoint(-1)?.LastId);
+        Assert.Empty(store.PendingReplies(-1, options.Matching));
+
+        source.FailDownload = false;
+        var duplicate = PhotoPost(3);
+        duplicate.message = $"{news} {channel}";
+        source.Posts[-1].AddRange([duplicate, new Message { id = 4, message = $"{channel} {news}" }]);
+        Assert.False(await worker.RunOnceAsync(source.Chats, default));
+        var pending = store.PendingReplies(-1, options.Matching);
+        Assert.Equal([(2, 1, true), (3, 2, false), (4, 3, true)],
+            pending.Select(p => (p.MessageId, p.FirstSeenId, p.IsLink)));
+        Assert.All(pending, reply => Assert.False(reply.IsRepeat));
+        source.FailReply = false;
+        Assert.True(await worker.RunOnceAsync(source.Chats, default));
+        Assert.Empty(store.PendingReplies(-1, options.Matching));
+    }
+
+    [Fact]
+    public void AlbumsCountOnceAcrossLinksAndImagesAndDryRunsStaySilent()
+    {
+        const string url = "t.me/News/42";
+        using var store = new Store(Database);
+        store.BeginChat(-1, "A", 0, false);
+        var first = new Post(-1, 1, 11, DateTime.UtcNow);
+        store.RecordLinks(first, [url], allowReply: false);
+        store.RecordLinks(first with { MessageId = 2 }, [url], allowReply: true);
+        Assert.Empty(store.PendingReplies(-1, Options.Matching));
+
+        var image = new ImagePost(-1, 3, 1, null, DateTime.UtcNow, "a.jpg");
+        var hash = new Fingerprint([1], new byte[32], 75);
+        store.Record(image, hash, null);
+        store.RecordLinks(first with { MessageId = 4, AlbumId = 22 }, [url], allowReply: true);
+        var copy = image with { MessageId = 5, AlbumId = 22 };
+        store.Record(copy, hash, store.FindBest(copy, hash, 50), allowReply: true);
+        var reply = Assert.Single(store.PendingReplies(-1, Options.Matching));
+        Assert.True(reply.IsLink);
+        Assert.False(reply.IsRepeat);
+        Assert.Equal((4, 1), (reply.MessageId, reply.FirstSeenId));
+        store.CompleteReply(reply, 50);
+        store.RecordLinks(first with { MessageId = 6, AlbumId = null }, [url], allowReply: false);
+        Assert.Empty(store.PendingReplies(-1, Options.Matching));
+        store.RecordLinks(first with { MessageId = 7, AlbumId = null }, [url], allowReply: true);
+        Assert.True(Assert.Single(store.PendingReplies(-1, Options.Matching)).IsRepeat);
+    }
+
+    [Fact]
     public void DiscussionUsesTheForwardedPostAndResolvesThePersistedSendId()
     {
         var group = new Channel { id = 200, flags = Channel.Flags.megagroup };

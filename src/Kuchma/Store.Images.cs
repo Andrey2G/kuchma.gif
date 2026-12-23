@@ -1,7 +1,7 @@
 namespace Kuchma;
 
 internal sealed record ImagePost(long ChatId, int MessageId, long MediaId, long? AlbumId,
-    DateTime PostedAt, string RelativePath);
+    DateTime PostedAt, string RelativePath) : Post(ChatId, MessageId, AlbumId, PostedAt);
 internal sealed record Match(long Id, int MessageId, int Distance, bool Exact)
 {
     public double Score => ImageMatcher.Similarity(Distance);
@@ -38,11 +38,11 @@ internal sealed partial class Store
         return best;
     }
 
-    public void Record(ImagePost image, Fingerprint hash, Match? match, bool allowReply = false, bool analyze = false)
+    public void Record(ImagePost image, Fingerprint hash, Match? match, bool allowReply = false, bool analyze = false,
+        string[]? links = null)
     {
-        long? randomId = allowReply && match != null && !AlreadyQueued(image)
-            ? Random.Shared.NextInt64(1, long.MaxValue) : null;
         using var transaction = connection.BeginTransaction();
+        long? randomId = allowReply && match != null ? NewReplyId(image, transaction) : null;
         using var insert = Command("""
             INSERT INTO images (chat_id, message_id, media_id, album_id, posted_at, file_path,
                 sha256, pdq_hash, pdq_quality, matched_image_id, similarity, reply_status, random_id, analysis_status)
@@ -56,6 +56,8 @@ internal sealed partial class Store
             ("$analysis", analyze ? "pending" : "skipped"));
         insert.Transaction = transaction;
         insert.ExecuteNonQuery();
+        if (links is { Length: > 0 })
+            SaveLinks(image, links, allowReply && match == null, transaction);
         Advance(image.ChatId, image.MessageId, transaction);
         transaction.Commit();
     }

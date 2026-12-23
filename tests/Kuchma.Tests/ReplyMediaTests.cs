@@ -37,6 +37,9 @@ public class ReplyMediaTests : IDisposable
         File.WriteAllBytes(Path.Combine(folder.FullName, "a.gif"), []);
         Assert.Throws<InvalidDataException>((Settings with { RepeatVideo = "missing.mp4" }).Validate);
         Assert.Throws<InvalidDataException>((Settings with { Template = "{first_seen}" }).Validate);
+        Assert.Throws<InvalidDataException>((Settings with { LinkTemplate = "Missing link" }).Validate);
+        Assert.Throws<InvalidDataException>((Settings with { LinkTemplate = "{similarity}% {first_seen}" }).Validate);
+        (Settings with { LinkTemplate = "{first_seen}" }).Validate();
     }
 
     [Fact]

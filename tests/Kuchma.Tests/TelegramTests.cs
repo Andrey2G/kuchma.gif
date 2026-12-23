@@ -18,6 +18,22 @@ public class TelegramTests
     }
 
     [Fact]
+    public void LinkCaptionPointsToTheFirstPostWithoutAPercentage()
+    {
+        var source = new Channel { id = 123, username = "sample" };
+        var post = new PendingReply(TelegramClient.MarkedId(source), 91, 1234, 100, 42, false, IsLink: true);
+        var settings = new ReplySettings();
+        var (text, entities) = TelegramClient.ReplyCaption(source, post, settings.TemplateFor(post));
+        const string link = "https://t.me/sample/42";
+        Assert.Equal($"Це ж було вже! Перше згадування — {link}", text);
+        var entity = Assert.IsType<MessageEntityUrl>(Assert.Single(entities!));
+        Assert.Equal(link, text.Substring(entity.offset, entity.length));
+
+        var linkOnly = settings with { LinkTemplate = "{first_seen}" };
+        Assert.Equal(link, TelegramClient.ReplyCaption(source, post, linkOnly.TemplateFor(post)).Text);
+    }
+
+    [Fact]
     public void CaptionSupportsBasicGroupsAndTemplatesWithoutALink()
     {
         var post = new PendingReply(-123, 91, 1234, 100, 42, false);

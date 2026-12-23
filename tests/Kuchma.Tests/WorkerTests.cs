@@ -176,7 +176,7 @@ public class WorkerTests : IDisposable
         File.WriteAllBytes(gif, []);
         var options = Options with
         {
-            Reply = new() { Enabled = true, Animations = folder.FullName, Template = "{similarity}% {first_seen}" },
+            Reply = new() { Enabled = true, Animations = folder.FullName, LinkTemplate = "Вже було — {first_seen}" },
             Ollama = new() { Enabled = true }
         };
         var source = new Source { FailDownload = true, FailReply = true };
@@ -201,7 +201,7 @@ public class WorkerTests : IDisposable
             });
             Assert.False(await worker.RunOnceAsync(source.Chats, default));
             var first = Assert.Single(source.Attempts);
-            Assert.Equal((-1L, 6, "100% #2", gif), (first.Chat, first.Id, first.Caption, first.Media));
+            Assert.Equal((-1L, 6, "Вже було — #2", gif), (first.Chat, first.Id, first.Caption, first.Media));
             Assert.Equal(6, store.ReadCheckpoint(-1)?.LastId);
             Assert.Empty(store.PendingAnalysis(options));
         }
@@ -214,7 +214,7 @@ public class WorkerTests : IDisposable
         Assert.Equal(3, source.Attempts.Count);
         Assert.Equal(source.Attempts[0], source.Attempts[1]);
         var third = source.Attempts[2];
-        Assert.Equal((7, "100% #2", options.Reply.RepeatVideo), (third.Id, third.Caption, third.Media));
+        Assert.Equal((7, "Вже було — #2", options.Reply.RepeatVideo), (third.Id, third.Caption, third.Media));
         Assert.Empty(reopened.PendingReplies(-1, options.Matching));
     }
 

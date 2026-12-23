@@ -7,16 +7,21 @@ internal sealed record ReplySettings
     public string? Animation { get; init; } // Older configurations can still pin a single GIF.
     public string RepeatVideo { get; init; } = "assets/kuchma.mp4";
     public string Template { get; init; } = "Баян! Збіг — {similarity}%. Перша публікація — {first_seen}";
+    public string LinkTemplate { get; init; } = "Це ж було вже! Перше згадування — {first_seen}";
 
     public void Validate()
     {
         if (!Template.Contains("{similarity}"))
             throw new InvalidDataException("Reply.Template must include {similarity}.");
+        if (!LinkTemplate.Contains("{first_seen}") || LinkTemplate.Contains("{similarity}"))
+            throw new InvalidDataException("Reply.LinkTemplate must include {first_seen} and omit {similarity}.");
         GifFiles();
         if (!RepeatVideo.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase) || !File.Exists(RepeatVideo))
             throw new InvalidDataException("Reply.RepeatVideo must point to an existing MP4 file.");
         TelegramClient.VideoAttribute(RepeatVideo);
     }
+
+    public string TemplateFor(PendingReply reply) => reply.IsLink ? LinkTemplate : Template;
 
     public string MediaFor(PendingReply reply)
     {

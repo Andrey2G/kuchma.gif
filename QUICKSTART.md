@@ -75,7 +75,8 @@ Set `Ollama.Enabled` to `true` to describe images and extract text in every chat
 
 - **First repost** — Put one or more GIFs in `assets/`. Kuchma picks one at random from `Reply.Animations`. This folder takes precedence over the older `Reply.Animation` file setting.
 - **Third appearance and later** — Kuchma sends the MP4 with sound from `Reply.RepeatVideo` (default `assets/kuchma.mp4`).
-- Keep `{similarity}` in `Reply.Template` for the best score. Use `{first_seen}` to link to the earliest matching post Kuchma has indexed in that chat. Basic groups show a message number instead.
+- **Image captions** — Keep `{similarity}` in `Reply.Template` for the score. Add `{first_seen}` to link to the earliest matching post in the chat.
+- **Link captions** — Set `Reply.LinkTemplate` to a message such as `Це ж було вже! Перше згадування — {first_seen}`. Use `{first_seen}` alone for just the link. Basic groups show a message number instead.
 - Set `Reply.Enabled` to `true` when ready to post from your account. Run `dotnet run --project src/Kuchma -- --check` to validate the settings before starting the worker.
 
 ## 6. Start the worker

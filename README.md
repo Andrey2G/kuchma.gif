@@ -1,6 +1,6 @@
 # kuchma.gif
 
-A Linux client that uses your Telegram account to spot repeated images and links within each group or channel. It can reply with a GIF or video, a similarity score, and a link to the first matching post. Optional Ollama image descriptions run independently of matching.
+A Linux client that uses your Telegram account to spot repeated images and links within each group or channel. It can reply with a GIF or video and a link to the first matching post. Image replies also show a similarity score. Optional Ollama image descriptions run independently of matching.
 
 ## How it works
 
@@ -14,7 +14,7 @@ flowchart TD
     C -.->|Image and descriptions enabled| E["Describe the image and extract text with Ollama"]
 ```
 
-Identical files and exact URLs score 100%. Other images use the percentage of matching PDQ fingerprint bits, with a default threshold of 95%.
+URLs must match exactly. Identical files score 100%. Other images use the percentage of matching PDQ fingerprint bits, with a default threshold of 95%.
 
 SQLite keeps setup simple by storing checkpoints, image fingerprints, URLs, and matches in one local file.
 

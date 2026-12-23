@@ -38,7 +38,8 @@ internal sealed class Worker(Settings settings, Store store, ITelegram telegram)
                     ct.ThrowIfCancellationRequested();
                     try
                     {
-                        var sentId = await telegram.ReplyAsync(reply, settings.Reply.MediaFor(reply), settings.Reply.Template, ct);
+                        var sentId = await telegram.ReplyAsync(reply, settings.Reply.MediaFor(reply),
+                            settings.Reply.TemplateFor(reply), ct);
                         store.CompleteReply(reply, sentId);
                     }
                     catch (Exception error) when (!ct.IsCancellationRequested)

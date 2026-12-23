@@ -17,12 +17,12 @@ public class WorkerTests : IDisposable
     {
         public bool FailDownload;
         public bool FailReply;
-        public List<(long Chat, int Id, long Random, string Caption)> Attempts { get; } = [];
+        public List<(long Chat, int Id, long Random, string Caption, string Media)> Attempts { get; } = [];
 
-        public Task<int?> ReplyAsync(PendingReply post, string animationPath, string template, CancellationToken ct)
+        public Task<int?> ReplyAsync(PendingReply post, string mediaPath, string template, CancellationToken ct)
         {
             var caption = TelegramClient.ReplyCaption(new Chat { id = -post.ChatId }, post, template);
-            Attempts.Add((post.ChatId, post.MessageId, post.RandomId, caption.Text));
+            Attempts.Add((post.ChatId, post.MessageId, post.RandomId, caption.Text, mediaPath));
             if (FailReply) throw new IOException();
             return Task.FromResult<int?>(42);
         }
@@ -91,6 +91,39 @@ public class WorkerTests : IDisposable
         var reply = Assert.Single(store.PendingReplies(-1, Options.Matching));
         Assert.Equal(5, reply.FirstSeenId);
         Assert.Equal(100, reply.Score);
+        Assert.True(reply.IsRepeat);
+    }
+
+    [Fact]
+    public async Task FirstRepostUsesAGifThenVideoFromTheThirdPostWithinEachChat()
+    {
+        var source = new Source { FailReply = true };
+        var settings = Options with { Reply = new() { Enabled = true, Animations = folder.FullName } };
+        var gif = Path.Combine(folder.FullName, "first.gif");
+        File.WriteAllBytes(gif, []);
+        using (var store = new Store(Database))
+        {
+            var worker = new Worker(settings, store, source);
+            await worker.RunOnceAsync(source.Chats, default);
+            // Two matching images in one album count as a single earlier post.
+            source.Posts[-1].AddRange([PhotoPost(1, 7), PhotoPost(2, 7), PhotoPost(3), PhotoPost(4)]);
+            source.Posts[-2].Add(PhotoPost(1));
+            Assert.False(await worker.RunOnceAsync(source.Chats, default));
+            var first = Assert.Single(source.Attempts);
+            Assert.Equal(3, first.Id);
+            Assert.Equal(gif, first.Media);
+        }
+        source.FailReply = false;
+        source.Posts[-1].Add(PhotoPost(5));
+        source.Posts[-2].Add(PhotoPost(2));
+        using var reopened = new Store(Database);
+        Assert.True(await new Worker(settings, reopened, source).RunOnceAsync(source.Chats, default));
+        Assert.Equal(5, source.Attempts.Count);
+        Assert.Equal(source.Attempts[0], source.Attempts[1]);
+        Assert.Equal((4, settings.Reply.RepeatVideo), (source.Attempts[2].Id, source.Attempts[2].Media));
+        Assert.Equal((5, settings.Reply.RepeatVideo), (source.Attempts[3].Id, source.Attempts[3].Media));
+        Assert.Equal((-2L, 2, gif), (source.Attempts[4].Chat, source.Attempts[4].Id, source.Attempts[4].Media));
+        Assert.All(source.Attempts, attempt => Assert.EndsWith("#1", attempt.Caption));
     }
 
     [Fact]
@@ -126,7 +159,8 @@ public class WorkerTests : IDisposable
         Assert.True(await worker.RunOnceAsync(source.Chats, default));
         Assert.Equal(2, source.Attempts.Count);
         Assert.Equal(source.Attempts[0], source.Attempts[1]);
-        Assert.Equal((-1L, 4, source.Attempts[0].Random, "Баян! Збіг — 100%. Перша публікація — #1"), source.Attempts[0]);
+        Assert.Equal((-1L, 4, source.Attempts[0].Random, "Баян! Збіг — 100%. Перша публікація — #1", live.Reply.RepeatVideo),
+            source.Attempts[0]);
         Assert.Empty(reopened.PendingReplies(-1, live.Matching));
     }
 

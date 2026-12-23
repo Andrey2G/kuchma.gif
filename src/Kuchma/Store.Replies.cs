@@ -1,6 +1,7 @@
 namespace Kuchma;
 
-internal sealed record PendingReply(long ChatId, int MessageId, long RandomId, double Score, int FirstSeenId);
+internal sealed record PendingReply(long ChatId, int MessageId, long RandomId, double Score, int FirstSeenId,
+    bool IsRepeat);
 
 internal sealed partial class Store
 {
@@ -23,18 +24,18 @@ internal sealed partial class Store
         var replies = new List<PendingReply>();
         while (rows.Read())
         {
-            var first = FirstSeen(rows.GetInt64(0), matching);
-            replies.Add(new(chatId, rows.GetInt32(1), rows.GetInt64(2), rows.GetDouble(3), first));
+            var (first, repeat) = PreviousPosts(rows.GetInt64(0), matching);
+            replies.Add(new(chatId, rows.GetInt32(1), rows.GetInt64(2), rows.GetDouble(3), first, repeat));
         }
         return replies;
     }
 
     // The best match can be a later, byte-identical copy. Look back only for queued replies.
-    private int FirstSeen(long imageId, MatchingSettings matching)
+    private (int FirstSeenId, bool IsRepeat) PreviousPosts(long imageId, MatchingSettings matching)
     {
         using var query = Command("""
             SELECT earlier.message_id, earlier.id = post.matched_image_id OR earlier.sha256 = post.sha256,
-                   earlier.pdq_hash, post.pdq_hash
+                   earlier.pdq_hash, post.pdq_hash, earlier.album_id
             FROM images post JOIN images earlier ON earlier.chat_id = post.chat_id
             WHERE post.id = $id AND earlier.message_id < post.message_id
               AND (post.album_id IS NULL OR earlier.album_id IS NOT post.album_id)
@@ -43,13 +44,23 @@ internal sealed partial class Store
             ORDER BY earlier.message_id
             """, ("$id", imageId), ("$quality", matching.MinimumQuality));
         using var rows = query.ExecuteReader();
+        int? first = null;
+        long? firstAlbum = null;
         while (rows.Read())
         {
-            if (rows.GetBoolean(1) ||
-                ImageMatcher.Similarity(ImageMatcher.Distance((byte[])rows[2], (byte[])rows[3])) >= matching.SimilarityThreshold)
-                return rows.GetInt32(0);
+            long? album = rows.IsDBNull(4) ? null : rows.GetInt64(4);
+            if (album != null && album == firstAlbum) continue;
+            if (!rows.GetBoolean(1))
+            {
+                int distance = ImageMatcher.Distance((byte[])rows[2], (byte[])rows[3]);
+                if (ImageMatcher.Similarity(distance) < matching.SimilarityThreshold) continue;
+            }
+            // A second distinct post is enough to select the repeat video.
+            if (first.HasValue) return (first.Value, true);
+            first = rows.GetInt32(0);
+            firstAlbum = album;
         }
-        throw new InvalidDataException("Pending reply has no earlier match.");
+        return (first ?? throw new InvalidDataException("Pending reply has no earlier match."), false);
     }
 
     public void CompleteReply(PendingReply reply, int? sentId)

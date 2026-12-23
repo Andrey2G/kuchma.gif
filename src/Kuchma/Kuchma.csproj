@@ -12,6 +12,7 @@
     <PackageReference Include="PdqHash" Version="1.1.0" />
     <PackageReference Include="SkiaSharp" Version="4.159.0" />
     <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="4.159.0" />
+    <PackageReference Include="TagLibSharp" Version="2.3.0" />
     <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" Version="11.0.1" />
     <InternalsVisibleTo Include="Kuchma.Tests" />
   </ItemGroup>

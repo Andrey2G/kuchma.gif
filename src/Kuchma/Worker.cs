@@ -4,7 +4,7 @@ namespace Kuchma;
 
 internal interface ITelegram : IHistory
 {
-    Task<int?> ReplyAsync(PendingReply post, string animationPath, string template, CancellationToken ct);
+    Task<int?> ReplyAsync(PendingReply post, string mediaPath, string template, CancellationToken ct);
     Task DownloadAsync(Message message, Stream output, CancellationToken ct);
 }
 
@@ -38,7 +38,7 @@ internal sealed class Worker(Settings settings, Store store, ITelegram telegram)
                     ct.ThrowIfCancellationRequested();
                     try
                     {
-                        var sentId = await telegram.ReplyAsync(reply, settings.Reply.Animation, settings.Reply.Template, ct);
+                        var sentId = await telegram.ReplyAsync(reply, settings.Reply.MediaFor(reply), settings.Reply.Template, ct);
                         store.CompleteReply(reply, sentId);
                     }
                     catch (Exception error) when (!ct.IsCancellationRequested)

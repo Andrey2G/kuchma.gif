@@ -1,6 +1,6 @@
 # kuchma.gif
 
-A Linux client that uses your Telegram account to spot reposted images within each group or channel. It stores matches in SQLite and can reply with a GIF and a similarity score. Optional Ollama descriptions run independently of matching.
+A Linux client that uses your Telegram account to spot reposted images within each group or channel. It stores matches in SQLite and can reply with a GIF or video, a similarity score, and a link to the first matching post. Optional Ollama descriptions run independently of matching.
 
 ## How it works
 
@@ -8,7 +8,9 @@ A Linux client that uses your Telegram account to spot reposted images within ea
 flowchart TD
     A["New image"] --> B["Compare with earlier images in this chat"]
     B --> C[("Save the result and message ID in SQLite")]
-    C -->|Match and replies enabled| D["Reply with kuchma.gif and the score"]
+    C -->|Match and replies enabled| D{"Two or more earlier posts?"}
+    D -->|No| F["Reply with a random GIF"]
+    D -->|Yes| G["Reply with a video with sound"]
     C -.->|Descriptions enabled| E["Describe the image and extract text with Ollama"]
 ```
 
@@ -18,7 +20,7 @@ SQLite keeps setup simple by storing checkpoints, image fingerprints, and matche
 
 ## Polling and replies
 
-The client polls each chat every 60 seconds by default, which you can change with `Telegram.PollingIntervalSeconds` in `appsettings.json`. To reply to matching posts with the GIF and similarity score, add `assets/kuchma.gif` and set `Reply.Enabled` to `true`.
+The client polls each chat every 60 seconds by default, which you can change with `Telegram.PollingIntervalSeconds` in `appsettings.json`. With [replies enabled](QUICKSTART.md#5-enable-optional-features), the first repost gets a random GIF from `Reply.Animations` and later reposts get the video with sound from `Reply.RepeatVideo`.
 
 **[Quickstart](QUICKSTART.md)** · [Telegram setup](docs/telegram-setup.md) · [Example settings](appsettings.example.json) · [Linux service](QUICKSTART.md#linux-service) · [Troubleshooting](docs/troubleshooting.md)
 

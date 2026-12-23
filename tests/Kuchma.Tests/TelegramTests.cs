@@ -10,7 +10,7 @@ public class TelegramTests
     public void CaptionLinksTheFirstPostInTheSourceChannel(string? username, string link)
     {
         var channel = new Channel { id = 123, username = username };
-        var post = new PendingReply(TelegramClient.MarkedId(channel), 91, 1234, 95.3125, 42);
+        var post = new PendingReply(TelegramClient.MarkedId(channel), 91, 1234, 95.3125, 42, false);
         var (text, entities) = TelegramClient.ReplyCaption(channel, post, "📷 {similarity}% — {first_seen}");
         Assert.Equal($"📷 95.31% — {link}", text);
         var url = Assert.IsType<MessageEntityUrl>(Assert.Single(entities!));
@@ -20,7 +20,7 @@ public class TelegramTests
     [Fact]
     public void CaptionSupportsBasicGroupsAndTemplatesWithoutALink()
     {
-        var post = new PendingReply(-123, 91, 1234, 100, 42);
+        var post = new PendingReply(-123, 91, 1234, 100, 42, false);
         var basic = TelegramClient.ReplyCaption(new Chat { id = 123 }, post, "{first_seen} {similarity}%");
         Assert.Equal("#42 100%", basic.Text);
         Assert.Null(basic.Entities);

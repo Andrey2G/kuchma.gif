@@ -40,8 +40,7 @@ internal sealed record Settings
         if (Storage.RetentionDays is < 0 or > 365000 || string.IsNullOrWhiteSpace(Storage.Database)
             || string.IsNullOrWhiteSpace(Storage.Images))
             throw new InvalidDataException("Check storage paths and retention.");
-        if (Reply.Enabled && (!Reply.Template.Contains("{similarity}") || !File.Exists(Reply.Animation)))
-            throw new InvalidDataException("Replies need an existing animation and {similarity} in the template.");
+        if (Reply.Enabled) Reply.Validate();
         if (!Uri.TryCreate(Ollama.Endpoint, UriKind.Absolute, out var endpoint)
             || endpoint.Scheme is not ("http" or "https") || string.IsNullOrWhiteSpace(Ollama.Model)
             || Ollama.MaxTokens <= 0 || Ollama.ContextLength <= Ollama.MaxTokens
@@ -63,13 +62,6 @@ internal sealed record MatchingSettings
 {
     public double SimilarityThreshold { get; init; } = 95;
     public int MinimumQuality { get; init; } = 50;
-}
-
-internal sealed record ReplySettings
-{
-    public bool Enabled { get; init; }
-    public string Animation { get; init; } = "assets/kuchma.gif";
-    public string Template { get; init; } = "Баян! Збіг — {similarity}%. Перша публікація — {first_seen}";
 }
 
 internal sealed record OllamaSettings

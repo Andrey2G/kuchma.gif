@@ -4,7 +4,7 @@ namespace Kuchma;
 
 internal sealed partial class TelegramClient
 {
-    public async Task<int?> ReplyAsync(PendingReply pending, string animationPath, string template, CancellationToken ct)
+    public async Task<int?> ReplyAsync(PendingReply pending, string mediaPath, string template, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         try
@@ -29,11 +29,10 @@ internal sealed partial class TelegramClient
                 reply = ForumReply(post);
             }
 
-            var file = await AwaitTelegram(client.UploadFileAsync(animationPath), ct);
-            var gif = new InputMediaUploadedDocument(file, "image/gif", new DocumentAttributeAnimated(),
-                new DocumentAttributeFilename { file_name = Path.GetFileName(animationPath) });
+            var file = await AwaitTelegram(client.UploadFileAsync(mediaPath), ct);
+            var media = ReplyMedia(file, mediaPath);
             ct.ThrowIfCancellationRequested();
-            var updates = await AwaitTelegram(client.Messages_SendMedia(target, gif, caption, pending.RandomId, reply,
+            var updates = await AwaitTelegram(client.Messages_SendMedia(target, media, caption, pending.RandomId, reply,
                 entities: entities), ct);
             return SentMessageId(updates, pending.RandomId);
         }
@@ -48,6 +47,26 @@ internal sealed partial class TelegramClient
         {
             return null;
         }
+    }
+
+    internal static InputMediaUploadedDocument ReplyMedia(InputFileBase file, string path)
+    {
+        var name = new DocumentAttributeFilename { file_name = Path.GetFileName(path) };
+        return path.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase)
+            ? new InputMediaUploadedDocument(file, "video/mp4", VideoAttribute(path), name)
+            : new InputMediaUploadedDocument(file, "image/gif", new DocumentAttributeAnimated(), name);
+    }
+
+    internal static DocumentAttributeVideo VideoAttribute(string path)
+    {
+        using var video = TagLib.File.Create(path);
+        var info = video.Properties;
+        if (info.VideoWidth <= 0 || info.VideoHeight <= 0 || info.Duration <= TimeSpan.Zero || info.AudioChannels <= 0)
+            throw new InvalidDataException("Reply.RepeatVideo must contain video and audio tracks.");
+        return new DocumentAttributeVideo
+        {
+            w = info.VideoWidth, h = info.VideoHeight, duration = info.Duration.TotalSeconds
+        };
     }
 
     internal static (string Text, MessageEntity[]? Entities) ReplyCaption(ChatBase source, PendingReply post, string template)

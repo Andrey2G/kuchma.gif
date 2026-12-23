@@ -68,11 +68,12 @@ curl -fsS http://localhost:11434/api/tags
 
 Set `Ollama.Enabled` to `true` to describe images and extract text in every chat listed in `Telegram.Chats`. Check [Telegram's terms](https://telegram.org/tos/content-licensing) before enabling it.
 
-**Custom replies.** The worker sends captioned GIFs. Native Telegram stickers and MP4 replies are unsupported.
+**Custom replies.** Kuchma counts posts separately in each chat. An album counts as one post.
 
-- Put your GIF in `assets/` and set `Reply.Animation` to its path, e.g. `assets/kuchma.gif`.
-- Keep `{similarity}` in `Reply.Template` for the best score. Add `{first_seen}` to link to the earliest matching post Kuchma has indexed in that chat. Basic groups show a message number instead.
-- Set `Reply.Enabled` to `true` when ready to post from your account.
+- **First repost** — Put one or more GIFs in `assets/`. Kuchma picks one at random from `Reply.Animations`. This folder takes precedence over the older `Reply.Animation` file setting.
+- **Third appearance and later** — Kuchma sends the MP4 with sound from `Reply.RepeatVideo` (default `assets/kuchma.mp4`).
+- Keep `{similarity}` in `Reply.Template` for the best score. Use `{first_seen}` to link to the earliest matching post Kuchma has indexed in that chat. Basic groups show a message number instead.
+- Set `Reply.Enabled` to `true` when ready to post from your account. Run `dotnet run --project src/Kuchma -- --check` to validate the settings before starting the worker.
 
 ## 6. Start the worker
 

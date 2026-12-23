@@ -12,5 +12,6 @@
     <PackageReference Include="xunit.runner.visualstudio" Version="4.0.2" PrivateAssets="all" />
     <Using Include="Xunit" />
     <ProjectReference Include="../../src/Kuchma/Kuchma.csproj" />
+    <None Include="../../assets/kuchma.mp4" Link="assets/kuchma.mp4" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

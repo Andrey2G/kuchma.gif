@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using Serilog;
 using TL;
 using WTelegram;
 
@@ -48,7 +49,7 @@ internal sealed partial class TelegramClient : IDisposable
 
         var missing = chatIds.Except(chats.Keys).ToArray();
         if (missing.Length > 0)
-            throw new InvalidOperationException($"No active Telegram dialog found for {string.Join(", ", missing)}.");
+            throw new SetupException($"No active Telegram dialog found for {string.Join(", ", missing)}.");
         return chats.ToDictionary(pair => pair.Key, pair => pair.Value.Title);
     }
 
@@ -59,7 +60,7 @@ internal sealed partial class TelegramClient : IDisposable
     private static string Prompt(string key)
     {
         if (Console.IsInputRedirected || !Environment.UserInteractive)
-            throw new InvalidOperationException("Sign in to Telegram interactively before starting the worker.");
+            throw new SetupException("Sign in to Telegram interactively before starting the worker.");
         Console.Write($"Telegram {key.Replace('_', ' ')} (hidden): ");
         var value = new StringBuilder();
         while (true)
@@ -85,6 +86,7 @@ internal sealed partial class TelegramClient : IDisposable
         }
         catch (RpcException ex) when (ex.Code == 420 && ex.X > 0)
         {
+            Log.Warning("Telegram rate limit. Waiting {WaitSeconds}s", ex.X);
             await Task.Delay(TimeSpan.FromSeconds(ex.X), ct);
             throw;
         }

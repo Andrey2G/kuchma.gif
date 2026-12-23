@@ -1,6 +1,10 @@
 using Microsoft.Extensions.Hosting;
+using Serilog;
 
 namespace Kuchma;
+
+// Only our own operator instructions are safe to include verbatim in the log.
+internal sealed class SetupException(string message) : Exception(message);
 
 internal sealed class KuchmaService(Settings settings, string mode, IHostApplicationLifetime lifetime)
     : BackgroundService
@@ -14,7 +18,7 @@ internal sealed class KuchmaService(Settings settings, string mode, IHostApplica
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { }
         catch (Exception error)
         {
-            Console.Error.WriteLine(error.Message);
+            Log.Fatal("Worker stopped. {Reason}", error is SetupException ? error.Message : error.GetType().Name);
             Environment.ExitCode = 1;
         }
         finally
@@ -28,13 +32,13 @@ internal sealed class KuchmaService(Settings settings, string mode, IHostApplica
         var apiHash = Environment.GetEnvironmentVariable("TELEGRAM_API_HASH");
         if (!int.TryParse(Environment.GetEnvironmentVariable("TELEGRAM_API_ID"), out var apiId)
             || apiId <= 0 || string.IsNullOrWhiteSpace(apiHash))
-            throw new InvalidOperationException("Set TELEGRAM_API_ID and TELEGRAM_API_HASH before signing in.");
+            throw new SetupException("Set TELEGRAM_API_ID and TELEGRAM_API_HASH before signing in.");
 
         using var telegram = new TelegramClient(apiId, apiHash,
             Environment.GetEnvironmentVariable("TELEGRAM_PHONE"), "data/kuchma.session", settings.Telegram.DeviceModel);
         await telegram.LoginAsync(ct);
         var chats = await telegram.ResolveAsync(settings.Telegram.Chats, ct);
-        Console.WriteLine($"Resolved {chats.Count} Telegram chats.");
+        Log.Information("Telegram connected. Resolved {ChatCount} chats.", chats.Count);
         if (mode == "--login") return;
 
         using var store = new Store(settings.Storage.Database);
@@ -82,7 +86,7 @@ internal sealed class KuchmaService(Settings settings, string mode, IHostApplica
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
         catch (Exception error)
         {
-            Console.Error.WriteLine($"Analysis deferred ({error.GetType().Name}).");
+            Log.Error("Ollama analysis deferred ({ErrorType})", error.GetType().Name);
         }
     }
 }

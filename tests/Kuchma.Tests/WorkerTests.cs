@@ -13,7 +13,7 @@ public class WorkerTests : IDisposable
     };
     public void Dispose() => folder.Delete(true);
 
-    private sealed class Source : ITelegram
+    internal sealed class Source : ITelegram
     {
         public bool FailDownload;
         public bool FailReply;

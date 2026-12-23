@@ -1,3 +1,4 @@
+using Serilog;
 using TL;
 
 namespace Kuchma;
@@ -18,10 +19,11 @@ internal sealed class Poller(Store store, IHistory source, TelegramSettings sett
             var latest = await source.GetHistoryAsync(chatId, offsetId: 0, minId: 0, limit: 1, ct);
             int lastId = latest.FirstOrDefault()?.ID ?? 0;
             store.BeginChat(chatId, title, lastId, backfill: false);
-            Console.WriteLine($"Chat {chatId} initialized at message {lastId}.");
+            Log.Information("Chat {ChatId} initialized at message {MessageId}", chatId, lastId);
             return;
         }
 
+        Log.Debug("Polling chat={ChatId} checkpoint={Checkpoint}", chatId, checkpoint.LastId);
         // Only older databases can have a history import in progress.
         if (checkpoint.LastId < checkpoint.Boundary)
         {

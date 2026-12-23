@@ -1,6 +1,8 @@
+using System.Diagnostics;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Serilog;
 using SkiaSharp;
 
 namespace Kuchma;
@@ -20,12 +22,15 @@ internal sealed class OllamaClient(HttpClient http, OllamaSettings settings)
         if (!settings.Enabled || items.Count == 0) return;
 
         cancellationToken.ThrowIfCancellationRequested();
+        var batch = Stopwatch.StartNew();
+        int saved = 0;
         try
         {
             if (!await SetModelAsync(unload: false, cancellationToken)) return;
             foreach (var item in items)
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                var analysis = Stopwatch.StartNew();
                 ImageDescription description;
                 try
                 {
@@ -35,10 +40,14 @@ internal sealed class OllamaClient(HttpClient http, OllamaSettings settings)
                     or JsonException or InvalidDataException or IOException or UnauthorizedAccessException)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    Console.Error.WriteLine($"Analysis pending for image {item.Id} ({error.GetType().Name}).");
+                    Log.Warning("Ollama analysis pending for image={ImageId} after {ElapsedMs} ms ({Reason:l})",
+                        item.Id, analysis.ElapsedMilliseconds, FailureReason(error));
                     continue;
                 }
                 save(item, description);
+                saved++;
+                Log.Debug("Ollama analysis saved for image={ImageId} in {ElapsedMs} ms",
+                    item.Id, analysis.ElapsedMilliseconds);
             }
         }
         finally
@@ -46,6 +55,8 @@ internal sealed class OllamaClient(HttpClient http, OllamaSettings settings)
             // A cancelled batch still needs to release the model.
             if (settings.UnloadAfterProcessing)
                 await SetModelAsync(unload: true, CancellationToken.None);
+            Log.Information("Ollama batch ended saved={Saved} pending={Pending} elapsed={ElapsedMs} ms",
+                saved, items.Count - saved, batch.ElapsedMilliseconds);
         }
     }
 
@@ -53,6 +64,9 @@ internal sealed class OllamaClient(HttpClient http, OllamaSettings settings)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(unload ? TimeSpan.FromSeconds(10) : TimeSpan.FromMinutes(2));
+        string action = unload ? "unload" : "load";
+        var request = Stopwatch.StartNew();
+        Log.Information("Ollama {Action:l} requested model={Model}", action, settings.Model);
         try
         {
             using var response = await http.PostAsJsonAsync(api + "generate", new
@@ -63,15 +77,20 @@ internal sealed class OllamaClient(HttpClient http, OllamaSettings settings)
                 options = new { num_ctx = settings.ContextLength }
             }, timeout.Token);
             response.EnsureSuccessStatusCode();
+            Log.Information("Ollama {Action:l} request succeeded in {ElapsedMs} ms", action, request.ElapsedMilliseconds);
             return true;
         }
         catch (Exception error) when (error is HttpRequestException or OperationCanceledException)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            Console.Error.WriteLine($"Ollama model request failed ({error.GetType().Name}).");
+            Log.Warning("Ollama {Action:l} request failed after {ElapsedMs} ms ({Reason:l})",
+                action, request.ElapsedMilliseconds, FailureReason(error));
             return false;
         }
     }
+
+    private static string FailureReason(Exception error) =>
+        error is HttpRequestException { StatusCode: { } code } ? $"HTTP {(int)code}" : error.GetType().Name;
 
     private sealed record ChatResponse(ChatMessage? Message);
     private sealed record ChatMessage(string? Content);

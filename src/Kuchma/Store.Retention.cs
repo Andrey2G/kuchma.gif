@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Serilog;
 
 namespace Kuchma;
 
@@ -33,6 +34,7 @@ internal sealed partial class Store
                 expired.Add((rows.GetInt64(0), path));
             }
         }
+        int removed = 0;
         foreach (var item in expired)
         {
             try
@@ -40,11 +42,14 @@ internal sealed partial class Store
                 File.Delete(item.Path);
                 using var update = Command("UPDATE images SET file_path=NULL WHERE id=$id", ("$id", item.Id));
                 update.ExecuteNonQuery();
+                removed++;
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             {
-                Console.Error.WriteLine($"Could not remove expired image {item.Id} ({error.GetType().Name}).");
+                Log.Warning("Could not remove expired image={ImageId} ({ErrorType})", item.Id, error.GetType().Name);
             }
         }
+        if (removed > 0)
+            Log.Information("Removed {ImageCount} expired images", removed);
     }
 }

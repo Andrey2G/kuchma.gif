@@ -37,7 +37,8 @@ internal sealed record LoggingSettings
 
     public Logger CreateLogger()
     {
-        const string format = "{Timestamp:yyyy-MM-dd HH:mm:ss.fff zzz} [{Level:u3}] {Message:lj}{NewLine}";
+        Validate();
+        const string format = "{Timestamp:yyyy-MM-dd HH:mm:ss.fff zzz} [{Level:u3}] {Message:l}{NewLine}";
         var formatter = new MessageTemplateTextFormatter(format, CultureInfo.InvariantCulture);
         var config = new LoggerConfiguration().MinimumLevel.Is(MinimumLevel)
             .WriteTo.Sink(new RollingLogFile(Path.GetFullPath(File), MaxFileSizeMB * 1024L * 1024, MaxArchiveFiles, formatter));

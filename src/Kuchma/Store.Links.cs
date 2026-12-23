@@ -1,4 +1,5 @@
 using Microsoft.Data.Sqlite;
+using Serilog;
 
 namespace Kuchma;
 
@@ -31,7 +32,11 @@ internal sealed partial class Store
                 ("$status", randomId.HasValue ? "pending" : "skipped"), ("$random", randomId));
             insert.Transaction = transaction;
             insert.ExecuteNonQuery();
-            Console.WriteLine($"{post.ChatId}/{post.MessageId} link earlier={first} match={first.HasValue}");
+            if (first.HasValue)
+                Log.Information("Link chat={ChatId} message={MessageId} match={Match} firstSeen={FirstSeenId} queued={Queued}",
+                    post.ChatId, post.MessageId, true, first, randomId.HasValue);
+            else
+                Log.Debug("New link chat={ChatId} message={MessageId}", post.ChatId, post.MessageId);
         }
     }
 

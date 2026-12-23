@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Serilog;
+using Serilog.Extensions.Logging;
 
 bool logging = false;
 try
@@ -13,9 +14,15 @@ try
 
     var path = Path.GetFullPath(args.ElementAtOrDefault(1) ?? "appsettings.json");
     Directory.SetCurrentDirectory(Path.GetDirectoryName(path)!);
-    var settings = Settings.Load(path);
-    // These commands can run while the service owns the log file.
-    if (mode is "--check" or "--verify")
+    var settings = Settings.Read(path);
+    // Keep diagnostic commands read-only. During a normal start, log validation failures too.
+    if (mode is not ("--check" or "--verify"))
+    {
+        Log.Logger = settings.Logging.CreateLogger();
+        logging = true;
+    }
+    settings.Validate();
+    if (!logging)
     {
         Console.WriteLine($"Chats: {settings.Telegram.Chats.Length}. " +
             $"Replies: {(settings.Reply.Enabled ? "enabled" : "dry run")}. AI: {settings.Ollama.Enabled}.");
@@ -23,15 +30,14 @@ try
         return 0;
     }
 
-    Log.Logger = settings.Logging.CreateLogger();
-    logging = true;
     Log.Information("Kuchma {Version} started mode={Mode} chats={ChatCount} replies={Replies} AI={AI} interval={Interval}s threshold={Threshold}%",
         typeof(KuchmaService).Assembly.GetName().Version!.ToString(3), mode, settings.Telegram.Chats.Length,
         settings.Reply.Enabled ? "enabled" : "dry run", settings.Ollama.Enabled,
         settings.Telegram.PollingIntervalSeconds, settings.Matching.SimilarityThreshold);
     var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { DisableDefaults = true });
     builder.Services.AddWindowsService(options => options.ServiceName = "Kuchma");
-    builder.Logging.ClearProviders().SetMinimumLevel(LogLevel.Warning).AddSerilog();
+    builder.Logging.ClearProviders().AddSerilog()
+        .AddFilter<SerilogLoggerProvider>("Microsoft", LogLevel.Warning);
     builder.Services.AddHostedService(provider =>
         new KuchmaService(settings, mode, provider.GetRequiredService<IHostApplicationLifetime>()));
     using var host = builder.Build();
@@ -41,7 +47,7 @@ try
 }
 catch (Exception error)
 {
-    if (logging) Log.Fatal("Kuchma failed ({ErrorType})", error.GetType().Name);
+    if (logging) Log.Fatal("Kuchma failed. {Reason}", error is InvalidDataException ? error.Message : error.GetType().Name);
     else Console.Error.WriteLine(error.Message);
     return 1;
 }

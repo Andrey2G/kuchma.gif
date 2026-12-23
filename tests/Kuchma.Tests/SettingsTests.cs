@@ -22,7 +22,9 @@ public class SettingsTests
         try
         {
             File.WriteAllText(file, """{"Telegram":{"Chats":[-123],"DeviceModel":"Kuchma SER8","PollingIntervalSeconds":120}}""");
-            var telegram = Settings.Load(file).Telegram;
+            var settings = Settings.Read(file);
+            settings.Validate();
+            var telegram = settings.Telegram;
             Assert.Equal("Kuchma SER8", telegram.DeviceModel);
             Assert.Equal(120, telegram.PollingIntervalSeconds);
         }

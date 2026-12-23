@@ -87,6 +87,18 @@ dotnet run --project src/Kuchma -- --run
 
 Stop with Ctrl+C. Restart after changing settings.
 
+### Follow the log
+
+Serilog writes `--run`, `--once`, and `--login` events to the console and `logs/kuchma.log` by default. In another terminal, follow the active file across rotations.
+
+```bash
+tail -F logs/kuchma.log
+```
+
+- `Logging.File` is relative to the settings file. The active filename stays the same. By default, Kuchma rotates at 10 MB (`Logging.MaxFileSizeMB`) and keeps five files (`Logging.MaxArchiveFiles`) in `logs/archive/`.
+- `Logging.Level` defaults to `Information`. Use `Debug` for checkpoints and PDQ distances.
+- `Logging.Console` defaults to `true` for terminal, debugger, and systemd journal output. Set it to `false` for file-only logging.
+
 ## Linux service
 
 For background operation, stop the manual worker and run the [installer](deploy/install-service.sh) as the same user, with both Telegram variables exported.

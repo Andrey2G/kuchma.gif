@@ -6,3 +6,4 @@
 | `No active Telegram dialog found` | Check that the signed-in account has joined the chat and that `Telegram.Chats` contains only your signed numeric IDs. |
 | Sign-in works but no images appear | `--login` only signs in. Run `--once` to set the initial checkpoint, have another account send a new unprotected photo, then run `--once` again. The client skips your outgoing messages. |
 | A match appears in the log but no reply is sent | Check `Reply.Enabled`, posting permissions, and the [reply assets](../QUICKSTART.md#5-enable-optional-features). Channel posts need comments enabled. Matches recorded in dry-run mode stay silent. |
+| No new log entries | `--check` and `--verify` print to the console only. Run `--check` to catch settings errors, then check that the worker can write to the [log directory](../QUICKSTART.md#follow-the-log). |

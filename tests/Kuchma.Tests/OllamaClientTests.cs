@@ -155,7 +155,7 @@ public sealed class OllamaClientTests : IDisposable
         Assert.Equal(0, last.Body.GetProperty("keep_alive").GetInt32());
     }
 
-    private sealed class FakeServer : HttpMessageHandler
+    internal sealed class FakeServer : HttpMessageHandler
     {
         public List<(string Path, JsonElement Body)> Requests { get; } = [];
         public Func<int, HttpResponseMessage> Respond { get; set; } = _ => Success();

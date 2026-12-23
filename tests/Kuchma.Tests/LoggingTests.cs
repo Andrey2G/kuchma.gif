@@ -1,4 +1,5 @@
 using Serilog;
+using TL;
 
 namespace Kuchma.Tests;
 
@@ -75,6 +76,63 @@ public sealed class LoggingTests : IDisposable
         Assert.Contains("block=2", File.ReadAllText(Path.Combine(archive, "kuchma.2.log")));
         Assert.Contains("block=3", File.ReadAllText(Path.Combine(archive, "kuchma.1.log")));
         Assert.Contains("Current file", Assert.Single(File.ReadAllLines(PathToLog)));
+    }
+
+    [Fact]
+    public async Task WorkerAndOllamaReportActivityWithoutLeakingContent()
+    {
+        var original = Log.Logger;
+        using var logger = (Options with { Level = "Debug" }).CreateLogger();
+        Log.Logger = logger;
+        try
+        {
+            var settings = new Settings
+            {
+                Telegram = new() { Chats = [-1, -2] },
+                Reply = new() { Enabled = true, Animations = folder.FullName },
+                Ollama = new() { Enabled = true, Endpoint = "https://private.example" },
+                Storage = new() { Images = folder.FullName }
+            };
+            File.WriteAllBytes(Path.Combine(folder.FullName, "test.gif"), []);
+            using var store = new Store(Path.Combine(folder.FullName, "database.db"));
+            var source = new WorkerTests.Source();
+            source.Chats[-1] = "private title";
+            var worker = new Worker(settings, store, source);
+            Assert.True(await worker.RunOnceAsync(source.Chats, default));
+            foreach (var id in new[] { 1, 2 })
+                source.Posts[-1].Add(new Message
+                {
+                    id = id, message = "private caption https://private.example/post?token=SECRET",
+                    media = new MessageMediaPhoto { photo = new Photo { id = id } }
+                });
+            Assert.True(await worker.RunOnceAsync(source.Chats, default));
+            var server = new OllamaClientTests.FakeServer();
+            using var http = new HttpClient(server);
+            var client = new OllamaClient(http, settings.Ollama);
+            var batch = store.PendingAnalysis(settings);
+            await client.ProcessBatchAsync(batch, store.CompleteAnalysis, default);
+            server.Respond = _ => throw new HttpRequestException("private exception SECRET");
+            await client.ProcessBatchAsync(batch, store.CompleteAnalysis, default);
+        }
+        finally
+        {
+            Log.Logger = original;
+        }
+        var text = File.ReadAllText(PathToLog);
+        Assert.Contains("Poll completed chats=2 messages=0", text);
+        Assert.Contains("messages=2 images=2 links=2 replies=1", text);
+        Assert.Contains("checkpoint=2", text);
+        Assert.Contains("Link chat=-1 message=2 match=True", text);
+        Assert.Contains("Image saved chat=-1 message=2 match=True similarity=100%", text);
+        Assert.Contains("Reply sent chat=-1 message=2", text);
+        Assert.Contains("Ollama load request succeeded", text);
+        Assert.Contains("Ollama unload request succeeded", text);
+        Assert.Contains("Ollama batch ended saved=1 pending=0", text);
+        Assert.Contains("HttpRequestException", text);
+        Assert.DoesNotContain("private", text);
+        Assert.DoesNotContain("SECRET", text);
+        Assert.DoesNotContain("A blue rectangle", text);
+        Assert.DoesNotContain("Київ", text);
     }
 
     [Fact]

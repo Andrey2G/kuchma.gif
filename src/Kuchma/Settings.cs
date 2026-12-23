@@ -13,17 +13,15 @@ internal sealed record Settings
     public StorageSettings Storage { get; init; } = new();
     public LoggingSettings Logging { get; init; } = new();
 
-    public static Settings Load(string file)
+    public static Settings Read(string file)
     {
         var options = new JsonSerializerOptions
         {
             UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
             RespectNullableAnnotations = true
         };
-        var settings = JsonSerializer.Deserialize<Settings>(File.ReadAllText(file), options)
+        return JsonSerializer.Deserialize<Settings>(File.ReadAllText(file), options)
             ?? throw new InvalidDataException("Empty configuration.");
-        settings.Validate();
-        return settings;
     }
 
     public void Validate()

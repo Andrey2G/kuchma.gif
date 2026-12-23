@@ -10,7 +10,7 @@ Use Bash in the repository root with `dotnet` installed. **Steps 1–4** give yo
 
 ## 2. Set your Telegram credentials
 
-Get your API ID and hash from [my.telegram.org/apps](https://my.telegram.org/apps). See [Telegram setup](docs/telegram-setup.md) if you need to register an app. Enter the values at the prompts and keep using the same terminal.
+Get your API ID and hash from [my.telegram.org/apps](https://my.telegram.org/apps). See [Telegram setup](telegram-setup.md) if you need to register an app. Enter the values at the prompts and keep using the same terminal.
 
 ```bash
 read -rp 'App api_id: ' TELEGRAM_API_ID
@@ -21,7 +21,7 @@ export TELEGRAM_API_ID TELEGRAM_API_HASH
 
 ## 3. Choose chats and matching settings
 
-In `appsettings.json`, replace the sample `Telegram.Chats` array with your [signed chat IDs](docs/telegram-setup.md#3-configure-chat-ids), for example `[-1001234567890]`.
+In `appsettings.json`, replace the sample `Telegram.Chats` array with your [signed chat IDs](telegram-setup.md#3-configure-chat-ids), for example `[-1001234567890]`.
 
 | Setting | Default | What to change |
 | --- | --- | --- |
@@ -101,7 +101,7 @@ tail -F logs/kuchma.log
 
 ## Linux service
 
-For background operation, stop the manual worker and run the [installer](deploy/install-service.sh) as the same user, with both Telegram variables exported.
+For background operation, stop the manual worker and run the [installer](../deploy/install-service.sh) as the same user, with both Telegram variables exported.
 
 ```bash
 bash deploy/install-service.sh
@@ -109,11 +109,11 @@ systemctl --user status kuchma
 journalctl --user -u kuchma -f
 ```
 
-The [service](deploy/kuchma.service) starts immediately and at login. It uses this checkout's settings and data and stores credentials in `~/.config/kuchma/service.env` (mode `600`).
+The [service](../deploy/kuchma.service) starts immediately and at login. It uses this checkout's settings and data and stores credentials in `~/.config/kuchma/service.env` (mode `600`).
 
 - Start at boot and stay running after logout with `sudo loginctl enable-linger "$USER"`.
 - Apply settings changes with `systemctl --user restart kuchma`.
 - For code or credential updates, run `systemctl --user stop kuchma` and rerun the installer.
 - Stop and disable the service with `systemctl --user disable --now kuchma`.
 
-See [Troubleshooting](docs/troubleshooting.md) if a step fails.
+See [Troubleshooting](troubleshooting.md) if a step fails.

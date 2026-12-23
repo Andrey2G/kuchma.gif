@@ -55,7 +55,7 @@ internal sealed record Settings
 internal sealed record TelegramSettings
 {
     public long[] Chats { get; init; } = [];
-    public int PollingIntervalSeconds { get; init; } = 30;
+    public int PollingIntervalSeconds { get; init; } = 60;
     public int InitialHistoryLimit { get; init; } = 1000;
 }
 

@@ -10,7 +10,23 @@ public class SettingsTests
         Valid.Validate();
         Assert.False(Valid.Reply.Enabled);
         Assert.False(Valid.Ollama.Enabled);
+        Assert.Equal(60, Valid.Telegram.PollingIntervalSeconds);
         Assert.Equal(95, Valid.Matching.SimilarityThreshold);
+    }
+
+    [Fact]
+    public void LoadsCustomPollingInterval()
+    {
+        var file = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllText(file, """{"Telegram":{"Chats":[-123],"PollingIntervalSeconds":120}}""");
+            Assert.Equal(120, Settings.Load(file).Telegram.PollingIntervalSeconds);
+        }
+        finally
+        {
+            File.Delete(file);
+        }
     }
 
     [Theory]

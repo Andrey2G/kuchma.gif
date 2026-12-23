@@ -30,7 +30,7 @@ After editing `appsettings.json`, run `systemctl --user restart kuchma`. For cod
 
 ## Polling and replies
 
-The client polls each chat every 30 seconds by default, resuming from the last saved message ID. To reply to matching posts with the GIF and similarity score, add `assets/kuchma.gif` and set `Reply.Enabled` to `true`.
+The client polls each chat every 60 seconds by default, which you can change with `Telegram.PollingIntervalSeconds` in `appsettings.json`. To reply to matching posts with the GIF and similarity score, add `assets/kuchma.gif` and set `Reply.Enabled` to `true`.
 
 ## How it works
 

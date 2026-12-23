@@ -52,8 +52,18 @@ After the first poll, have **another account** send the same image file twice in
 ollama pull qwen3-vl:2b-instruct
 ```
 
-- Set `Ollama.Endpoint` to the server's base URL, e.g. `http://localhost:11434` without `/api`.
-- Set `Ollama.Enabled` to `true` to describe images and extract text in every chat listed in `Telegram.Chats`. Check [Telegram's terms](https://telegram.org/tos/content-licensing) before enabling it.
+In `appsettings.json`, set `Ollama.Endpoint` to the base URL. Kuchma adds `/api` automatically.
+
+- If Ollama runs **on the same machine**, keep the default `http://localhost:11434`.
+- If Ollama runs **on another machine**, use its hostname or private IP and port, for example `http://192.168.1.50:11434`. Run `hostname -I` on the Linux server to find its IP addresses. Ollama [only accepts local connections by default](https://docs.ollama.com/faq#how-can-i-expose-ollama-on-my-network).
+
+From the machine running Kuchma, [list the installed models](https://docs.ollama.com/api/tags). Replace the base URL below if needed and look for `qwen3-vl:2b-instruct` in the response.
+
+```bash
+curl -fsS http://localhost:11434/api/tags
+```
+
+Set `Ollama.Enabled` to `true` to describe images and extract text in every chat listed in `Telegram.Chats`. Check [Telegram's terms](https://telegram.org/tos/content-licensing) before enabling it.
 
 **Custom replies.** The worker sends captioned GIFs. Native Telegram stickers and MP4 replies are unsupported.
 

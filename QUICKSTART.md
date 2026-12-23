@@ -25,6 +25,7 @@ In `appsettings.json`, replace the sample `Telegram.Chats` array with your [sign
 
 | Setting | Default | What to change |
 | --- | --- | --- |
+| `Telegram.DeviceModel` | `kuchma.gif` | Device label in Telegram → Settings → Devices. |
 | `Telegram.PollingIntervalSeconds` | `60` | Use `120` to check every two minutes. |
 | `Telegram.InitialHistoryLimit` | `1000` | Set `0` before the first poll to start with new messages only. |
 | `Matching.SimilarityThreshold` | `95` | Minimum similarity in percent. Higher values require a closer match. |

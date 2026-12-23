@@ -10,7 +10,7 @@ internal sealed partial class TelegramClient : IDisposable
     private readonly Client client;
     private readonly Dictionary<long, ChatBase> chats = [];
 
-    public TelegramClient(int apiId, string apiHash, string? phone, string sessionPath)
+    public TelegramClient(int apiId, string apiHash, string? phone, string sessionPath, string deviceModel)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(sessionPath))!);
         Helpers.Log = (_, _) => { }; // Keep MTProto diagnostics and account details out of worker logs.
@@ -18,6 +18,7 @@ internal sealed partial class TelegramClient : IDisposable
         {
             "api_id" => apiId.ToString(CultureInfo.InvariantCulture),
             "api_hash" => apiHash,
+            "device_model" => deviceModel,
             "session_pathname" => sessionPath,
             "user_id" when string.IsNullOrWhiteSpace(phone) => "-1", // Reuse this file's signed-in user.
             "phone_number" => string.IsNullOrWhiteSpace(phone) ? Prompt(key) : phone,

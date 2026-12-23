@@ -27,6 +27,8 @@ internal sealed record Settings
 
     public void Validate()
     {
+        if (string.IsNullOrWhiteSpace(Telegram.DeviceModel))
+            throw new InvalidDataException("Telegram.DeviceModel cannot be blank.");
         if (Telegram.Chats.Length == 0 || Telegram.Chats.Any(id => id >= 0 || id == long.MinValue)
             || Telegram.Chats.Distinct().Count() != Telegram.Chats.Length)
             throw new InvalidDataException("Telegram.Chats requires unique negative group or channel IDs.");
@@ -54,6 +56,7 @@ internal sealed record Settings
 
 internal sealed record TelegramSettings
 {
+    public string DeviceModel { get; init; } = "kuchma.gif";
     public long[] Chats { get; init; } = [];
     public int PollingIntervalSeconds { get; init; } = 60;
     public int InitialHistoryLimit { get; init; } = 1000;

@@ -31,7 +31,7 @@ internal sealed class KuchmaService(Settings settings, string mode, IHostApplica
             throw new InvalidOperationException("Set TELEGRAM_API_ID and TELEGRAM_API_HASH before signing in.");
 
         using var telegram = new TelegramClient(apiId, apiHash,
-            Environment.GetEnvironmentVariable("TELEGRAM_PHONE"), "data/kuchma.session");
+            Environment.GetEnvironmentVariable("TELEGRAM_PHONE"), "data/kuchma.session", settings.Telegram.DeviceModel);
         await telegram.LoginAsync(ct);
         var chats = await telegram.ResolveAsync(settings.Telegram.Chats, ct);
         Console.WriteLine($"Resolved {chats.Count} Telegram chats.");

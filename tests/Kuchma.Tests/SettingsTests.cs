@@ -10,24 +10,34 @@ public class SettingsTests
         Valid.Validate();
         Assert.False(Valid.Reply.Enabled);
         Assert.False(Valid.Ollama.Enabled);
+        Assert.Equal("kuchma.gif", Valid.Telegram.DeviceModel);
         Assert.Equal(60, Valid.Telegram.PollingIntervalSeconds);
         Assert.Equal(95, Valid.Matching.SimilarityThreshold);
     }
 
     [Fact]
-    public void LoadsCustomPollingInterval()
+    public void LoadsCustomTelegramSettings()
     {
         var file = Path.GetTempFileName();
         try
         {
-            File.WriteAllText(file, """{"Telegram":{"Chats":[-123],"PollingIntervalSeconds":120}}""");
-            Assert.Equal(120, Settings.Load(file).Telegram.PollingIntervalSeconds);
+            File.WriteAllText(file, """{"Telegram":{"Chats":[-123],"DeviceModel":"Kuchma SER8","PollingIntervalSeconds":120}}""");
+            var telegram = Settings.Load(file).Telegram;
+            Assert.Equal("Kuchma SER8", telegram.DeviceModel);
+            Assert.Equal(120, telegram.PollingIntervalSeconds);
         }
         finally
         {
             File.Delete(file);
         }
     }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void RejectsBlankDeviceModel(string model) =>
+        Assert.Throws<InvalidDataException>(() =>
+            (Valid with { Telegram = Valid.Telegram with { DeviceModel = model } }).Validate());
 
     [Theory]
     [InlineData(0)]

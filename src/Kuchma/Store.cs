@@ -1,0 +1,95 @@
+using Microsoft.Data.Sqlite;
+
+namespace Kuchma;
+
+internal sealed record Checkpoint(int LastId, int Boundary);
+
+internal sealed partial class Store : IDisposable
+{
+    private readonly SqliteConnection connection;
+
+    public Store(string path)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
+        connection = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = path, Pooling = false, ForeignKeys = true
+        }.ToString());
+        connection.Open();
+        using var schema = Command("""
+            CREATE TABLE IF NOT EXISTS chats (
+                chat_id INTEGER PRIMARY KEY,
+                title TEXT NOT NULL,
+                last_message_id INTEGER NOT NULL,
+                history_boundary INTEGER NOT NULL,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            );
+            CREATE TABLE IF NOT EXISTS images (
+                id INTEGER PRIMARY KEY,
+                chat_id INTEGER NOT NULL REFERENCES chats(chat_id),
+                message_id INTEGER NOT NULL,
+                media_id INTEGER NOT NULL,
+                album_id INTEGER,
+                posted_at TEXT NOT NULL,
+                downloaded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                file_path TEXT,
+                sha256 BLOB,
+                pdq_hash BLOB,
+                pdq_quality INTEGER,
+                matched_image_id INTEGER REFERENCES images(id),
+                similarity REAL,
+                reply_status TEXT NOT NULL DEFAULT 'skipped',
+                random_id INTEGER,
+                sent_message_id INTEGER,
+                analysis_status TEXT NOT NULL DEFAULT 'skipped',
+                description TEXT,
+                extracted_text TEXT,
+                UNIQUE(chat_id, message_id)
+            );
+            CREATE INDEX IF NOT EXISTS ix_hash ON images(chat_id, sha256);
+            CREATE UNIQUE INDEX IF NOT EXISTS ix_album_reply
+                ON images(chat_id, album_id) WHERE random_id IS NOT NULL AND album_id IS NOT NULL;
+            """);
+        schema.ExecuteNonQuery();
+    }
+
+    private SqliteCommand Command(string sql, params (string, object?)[] parameters)
+    {
+        var command = connection.CreateCommand();
+        command.CommandText = sql;
+        foreach (var (name, value) in parameters)
+            command.Parameters.AddWithValue(name, value ?? DBNull.Value);
+        return command;
+    }
+
+    public Checkpoint? ReadCheckpoint(long chatId)
+    {
+        using var query = Command("SELECT last_message_id, history_boundary FROM chats WHERE chat_id=$chat",
+            ("$chat", chatId));
+        using var reader = query.ExecuteReader();
+        return reader.Read() ? new(reader.GetInt32(0), reader.GetInt32(1)) : null;
+    }
+
+    public Checkpoint BeginChat(long chatId, string title, int boundary, bool backfill)
+    {
+        int start = backfill ? 0 : boundary;
+        using var insert = Command("""
+            INSERT INTO chats (chat_id, title, last_message_id, history_boundary)
+            VALUES ($chat, $title, $start, $boundary)
+            """, ("$chat", chatId), ("$title", title), ("$start", start), ("$boundary", boundary));
+        insert.ExecuteNonQuery();
+        return new(start, boundary);
+    }
+
+    public void Advance(long chatId, int id, SqliteTransaction? transaction = null)
+    {
+        using var update = Command("""
+            UPDATE chats SET last_message_id=$id, updated_at=CURRENT_TIMESTAMP
+            WHERE chat_id=$chat AND last_message_id < $id
+            """, ("$chat", chatId), ("$id", id));
+        update.Transaction = transaction;
+        update.ExecuteNonQuery();
+    }
+
+    public void Dispose() => connection.Dispose();
+}

@@ -8,7 +8,10 @@ A Linux client that uses your Telegram account to spot repeated images and links
 flowchart TD
     A["New message"] --> B["Check images and URLs against earlier posts in this chat"]
     B --> C[("Save the result and message ID in SQLite")]
-    C -->|Match and replies enabled| D{"Two or more earlier posts?"}
+    C -->|Match and replies enabled| R{"Recent reply to this sender for this link or image?"}
+    R -->|None| D{"Two or more earlier posts?"}
+    R -->|Normal reply| H["Send the warning video once"]
+    R -->|Warning| I["Skip the reply"]
     D -->|No| F["Reply with a random GIF"]
     D -->|Yes| G["Reply with a video with sound"]
     C -.->|Image and descriptions enabled| E["Describe the image and extract text with Ollama"]
@@ -20,7 +23,7 @@ SQLite keeps setup simple by storing checkpoints, image fingerprints, URLs, and 
 
 ## Polling and replies
 
-The client polls each chat every 60 seconds by default, which you can change with `Telegram.PollingIntervalSeconds` in `appsettings.json`. With [replies enabled](docs/QUICKSTART.md#5-enable-optional-features), the first repost gets a random GIF from `Reply.Animations` and later reposts get the video with sound from `Reply.RepeatVideo`.
+The client polls each chat every 60 seconds by default (`Telegram.PollingIntervalSeconds`). With [replies enabled](docs/QUICKSTART.md#5-enable-optional-features), repeated posts of the same link or image by one sender in one chat get a normal reply, then one warning, then an hour of silence (`Reply.CooldownMinutes`).
 
 **[Quickstart](docs/QUICKSTART.md)** · [Telegram setup](docs/telegram-setup.md) · [Example settings](appsettings.example.json) · [Linux service](docs/QUICKSTART.md#linux-service) · [Troubleshooting](docs/troubleshooting.md)
 

@@ -15,6 +15,7 @@ public class WorkerTests : IDisposable
 
     internal sealed class Source : ITelegram
     {
+        public long UserId => 100;
         public bool FailDownload;
         public bool FailReply;
         public List<(long Chat, int Id, long Random, string Caption, string Media)> Attempts { get; } = [];

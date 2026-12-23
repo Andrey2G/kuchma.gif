@@ -75,11 +75,15 @@ Set `Ollama.Enabled` to `true` to describe images and extract text in every chat
 **Custom replies.** Kuchma sends at most one reply per message or album. When both an image and links match in a message, the image takes priority. Otherwise the first repeated link determines the reply.
 
 - **First repost** — Put one or more GIFs in `assets/`. Kuchma picks one at random from `Reply.Animations`. This folder takes precedence over the older `Reply.Animation` file setting.
-- **Third appearance and later** — Kuchma sends the MP4 with sound from `Reply.RepeatVideo` (default `assets/kuchma.mp4`).
+- **Third appearance and later** — Normal replies use the MP4 with sound from `Reply.RepeatVideo`. If upgrading, update the path to `assets/repeat/kuchma.mp4`.
+- **Warning** — If the same sender repeats that image or URL in the same chat within `Reply.CooldownMinutes` (default `60`), Kuchma sends `Reply.ShameVideo` (`assets/repeat/shame.mp4`) with `Reply.ShameTemplate` (`no-no-no`). The clip can be silent.
+- **Cooldown** — The warning starts a fresh interval of the same length. Further copies still count toward matching but get no reply and never extend the timer. Set `Reply.CooldownMinutes` to `0` to disable both the warning and the cooldown.
 - **Partial image matches** — `Reply.Template` includes `{similarity}%` for scores below 100%.
 - **Exact matches** — Images scoring 100% and repeated URLs use `Reply.ExactTemplate`. It omits the score by default. Add `{similarity}%` to show it. If upgrading, rename `Reply.LinkTemplate` to `Reply.ExactTemplate`.
 - **First post** — In either template, `[тут]({first_seen})` makes **тут** a link to the first matching post. Replace `тут` with your preferred text or use `{first_seen}` alone to show the full URL. Basic groups show a message number instead.
 - Set `Reply.Enabled` to `true` when ready to post from your account. Run `dotnet run --project src/Kuchma -- --check` to validate the settings before starting the worker.
+
+For example, a normal reply at 12:00 and a warning at 12:10 silence that sender's copies until 13:10. Other links, images, senders and chats have independent timers. Kuchma uses Telegram post times and saves the timers in SQLite across restarts. If Telegram hides the sender identity, normal replies continue.
 
 ## 6. Start the worker
 

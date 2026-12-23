@@ -23,7 +23,8 @@ public class TelegramTests
     public void ExactCaptionPointsToTheFirstPostWithoutAPercentage(bool isLink)
     {
         var source = new Channel { id = 123, username = "sample" };
-        var post = new PendingReply(TelegramClient.MarkedId(source), 91, 1234, 100, 42, false, IsLink: isLink);
+        var post = new PendingReply(TelegramClient.MarkedId(source), 91, 1234, 100, 42, false,
+            Url: isLink ? "https://example.org" : null);
         var settings = new ReplySettings();
         var (text, entities) = TelegramClient.ReplyCaption(source, post, settings.TemplateFor(post));
         const string link = "https://t.me/sample/42";

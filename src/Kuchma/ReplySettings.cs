@@ -5,7 +5,10 @@ internal sealed record ReplySettings
     public bool Enabled { get; init; }
     public string? Animations { get; init; }
     public string? Animation { get; init; } // Older configurations can still pin a single GIF.
-    public string RepeatVideo { get; init; } = "assets/kuchma.mp4";
+    public string RepeatVideo { get; init; } = "assets/repeat/kuchma.mp4";
+    public int CooldownMinutes { get; init; } = 60;
+    public string ShameVideo { get; init; } = "assets/repeat/shame.mp4";
+    public string ShameTemplate { get; init; } = "no-no-no";
     public string Template { get; init; } = "Баян! Збіг — {similarity}%. Перша публікація — [тут]({first_seen})";
 
     private readonly string? exactTemplate;
@@ -27,7 +30,16 @@ internal sealed record ReplySettings
         GifFiles();
         if (!RepeatVideo.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase) || !File.Exists(RepeatVideo))
             throw new InvalidDataException("Reply.RepeatVideo must point to an existing MP4 file.");
-        TelegramClient.VideoAttribute(RepeatVideo);
+        if (TelegramClient.VideoAttribute(RepeatVideo).flags.HasFlag(TL.DocumentAttributeVideo.Flags.nosound))
+            throw new InvalidDataException("Reply.RepeatVideo must contain an audio track.");
+        if (CooldownMinutes < 0)
+            throw new InvalidDataException("Reply.CooldownMinutes cannot be negative.");
+        if (CooldownMinutes == 0) return;
+        if (string.IsNullOrWhiteSpace(ShameTemplate))
+            throw new InvalidDataException("Reply.ShameTemplate cannot be blank.");
+        if (!ShameVideo.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase) || !File.Exists(ShameVideo))
+            throw new InvalidDataException("Reply.ShameVideo must point to an existing MP4 file.");
+        TelegramClient.VideoAttribute(ShameVideo);
     }
 
     public string TemplateFor(PendingReply reply) => reply.Score == 100 ? ExactTemplate : Template;

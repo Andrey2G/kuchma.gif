@@ -99,12 +99,15 @@ public sealed class LoggingTests : IDisposable
             source.Chats[-1] = "private title";
             var worker = new Worker(settings, store, source);
             Assert.True(await worker.RunOnceAsync(source.Chats, default));
-            foreach (var id in new[] { 1, 2 })
-                source.Posts[-1].Add(new Message
-                {
-                    id = id, message = "private caption https://private.example/post?token=SECRET",
-                    media = new MessageMediaPhoto { photo = new Photo { id = id } }
-                });
+            Message Post(int id) => new()
+            {
+                id = id, message = "private caption https://private.example/post?token=SECRET",
+                from_id = new PeerUser { user_id = 123456789 }, date = DateTime.UtcNow,
+                media = new MessageMediaPhoto { photo = new Photo { id = id } }
+            };
+            source.Posts[-1].AddRange([Post(1), Post(2)]);
+            Assert.True(await worker.RunOnceAsync(source.Chats, default));
+            source.Posts[-1].AddRange([Post(3), Post(4)]);
             Assert.True(await worker.RunOnceAsync(source.Chats, default));
             var server = new OllamaClientTests.FakeServer();
             using var http = new HttpClient(server);
@@ -125,6 +128,9 @@ public sealed class LoggingTests : IDisposable
         Assert.Contains("Link chat=-1 message=2 match=True", text);
         Assert.Contains("Image saved chat=-1 message=2 match=True similarity=100%", text);
         Assert.Contains("Reply sent chat=-1 message=2", text);
+        Assert.Contains("action=Shame", text);
+        Assert.Contains("Reply suppressed by cooldown chat=-1 message=4", text);
+        Assert.DoesNotContain("123456789", text);
         Assert.Contains("Ollama load request succeeded", text);
         Assert.Contains("Ollama unload request succeeded", text);
         Assert.Contains("Ollama batch ended saved=1 pending=0", text);

@@ -10,6 +10,7 @@ internal sealed partial class TelegramClient : IDisposable
 {
     private readonly Client client;
     private readonly Dictionary<long, ChatBase> chats = [];
+    public long UserId => client.UserId;
 
     public TelegramClient(int apiId, string apiHash, string? phone, string sessionPath, string deviceModel)
     {

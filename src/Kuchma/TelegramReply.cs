@@ -53,21 +53,35 @@ internal sealed partial class TelegramClient
     internal static InputMediaUploadedDocument ReplyMedia(InputFileBase file, string path)
     {
         var name = new DocumentAttributeFilename { file_name = Path.GetFileName(path) };
-        return path.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase)
-            ? new InputMediaUploadedDocument(file, "video/mp4", VideoAttribute(path), name)
-            : new InputMediaUploadedDocument(file, "image/gif", new DocumentAttributeAnimated(), name);
+        if (!path.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase))
+            return new InputMediaUploadedDocument(file, "image/gif", new DocumentAttributeAnimated(), name);
+
+        var video = VideoAttribute(path);
+        var media = new InputMediaUploadedDocument(file, "video/mp4", video, name);
+        // Keep silent MP4s as videos instead of letting Telegram convert them to animations.
+        if (video.flags.HasFlag(DocumentAttributeVideo.Flags.nosound))
+            media.flags |= InputMediaUploadedDocument.Flags.nosound_video;
+        return media;
     }
 
     internal static DocumentAttributeVideo VideoAttribute(string path)
     {
-        using var video = TagLib.File.Create(path);
-        var info = video.Properties;
-        if (info.VideoWidth <= 0 || info.VideoHeight <= 0 || info.Duration <= TimeSpan.Zero || info.AudioChannels <= 0)
-            throw new InvalidDataException("Reply.RepeatVideo must contain video and audio tracks.");
-        return new DocumentAttributeVideo
+        try
         {
-            w = info.VideoWidth, h = info.VideoHeight, duration = info.Duration.TotalSeconds
-        };
+            using var video = TagLib.File.Create(path);
+            var info = video.Properties;
+            if (info.VideoWidth <= 0 || info.VideoHeight <= 0 || info.Duration <= TimeSpan.Zero)
+                throw new InvalidDataException($"Reply video {path} must contain a video track.");
+            return new DocumentAttributeVideo
+            {
+                w = info.VideoWidth, h = info.VideoHeight, duration = info.Duration.TotalSeconds,
+                flags = info.AudioChannels > 0 ? 0 : DocumentAttributeVideo.Flags.nosound
+            };
+        }
+        catch (Exception ex) when (ex is TagLib.CorruptFileException or TagLib.UnsupportedFormatException)
+        {
+            throw new InvalidDataException($"Cannot read reply video {path}.", ex);
+        }
     }
 
     [GeneratedRegex(@"\[(?<label>[^\[\]\r\n]*)\]\(\{first_seen\}\)|\{first_seen\}")]

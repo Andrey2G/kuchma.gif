@@ -11,6 +11,7 @@ internal sealed record Settings
     public ReplySettings Reply { get; init; } = new();
     public OllamaSettings Ollama { get; init; } = new();
     public StorageSettings Storage { get; init; } = new();
+    public LoggingSettings Logging { get; init; } = new();
 
     public static Settings Load(string file)
     {
@@ -27,6 +28,7 @@ internal sealed record Settings
 
     public void Validate()
     {
+        Logging.Validate();
         if (string.IsNullOrWhiteSpace(Telegram.DeviceModel))
             throw new InvalidDataException("Telegram.DeviceModel cannot be blank.");
         if (Telegram.Chats.Length == 0 || Telegram.Chats.Any(id => id >= 0 || id == long.MinValue)

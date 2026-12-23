@@ -16,6 +16,16 @@ public class WorkerTests : IDisposable
     private sealed class Source : ITelegram
     {
         public bool FailDownload;
+        public bool FailReply;
+        public List<(long Chat, int Id, long Random, string Caption)> Attempts { get; } = [];
+
+        public Task<int?> ReplyAsync(long chatId, int messageId, long randomId,
+            string animationPath, string caption, CancellationToken ct)
+        {
+            Attempts.Add((chatId, messageId, randomId, caption));
+            if (FailReply) throw new IOException();
+            return Task.FromResult<int?>(42);
+        }
         public Dictionary<long, string> Chats { get; } = new() { [-1] = "A", [-2] = "B" };
         public Dictionary<long, List<Message>> Posts { get; } = new() { [-1] = [], [-2] = [] };
 
@@ -56,6 +66,61 @@ public class WorkerTests : IDisposable
         changed.Pdq[1] = 255;
         var third = next with { MessageId = 3 };
         Assert.Equal(2, store.FindBest(third, changed with { Sha256 = [2] }, 50)?.MessageId);
+    }
+
+    [Fact]
+    public async Task HistoryDryRunsAndAlbumsNeverCauseRepeatedReplies()
+    {
+        var source = new Source();
+        source.Posts[-1].AddRange([PhotoPost(1), PhotoPost(2)]);
+        var live = Options with
+        {
+            Telegram = new() { Chats = [-1, -2], InitialHistoryLimit = 5 },
+            Reply = new() { Enabled = true }
+        };
+        using (var store = new Store(Database))
+        {
+            Assert.True(await new Worker(live, store, source).RunOnceAsync(source.Chats, default));
+            Assert.Empty(source.Attempts);
+            source.Posts[-1].Add(PhotoPost(3));
+            Assert.True(await new Worker(Options, store, source).RunOnceAsync(source.Chats, default));
+            Assert.Empty(store.PendingReplies(-1));
+            source.Posts[-1].AddRange([PhotoPost(4, 7), PhotoPost(5, 7)]);
+            source.Posts[-2].Add(PhotoPost(4));
+            source.FailReply = true;
+            Assert.False(await new Worker(live, store, source).RunOnceAsync(source.Chats, default));
+            var pending = Assert.Single(store.PendingReplies(-1));
+            Assert.Equal(4, pending.MessageId);
+            Assert.Empty(store.PendingReplies(-2));
+        }
+        source.FailReply = false;
+        using var reopened = new Store(Database);
+        var worker = new Worker(live, reopened, source);
+        Assert.True(await worker.RunOnceAsync(source.Chats, default));
+        Assert.True(await worker.RunOnceAsync(source.Chats, default));
+        Assert.Equal(2, source.Attempts.Count);
+        Assert.Equal(source.Attempts[0], source.Attempts[1]);
+        Assert.Equal((-1L, 4, source.Attempts[0].Random, "Баян! Збіг — 100%"), source.Attempts[0]);
+        Assert.Empty(reopened.PendingReplies(-1));
+    }
+
+    [Fact]
+    public void DiscussionUsesTheForwardedPostAndResolvesThePersistedSendId()
+    {
+        var group = new Channel { id = 200, flags = Channel.Flags.megagroup };
+        var discussion = new Messages_DiscussionMessage
+        {
+            messages = [new Message { id = 101, peer_id = new PeerChannel { channel_id = 200 } },
+                        new Message { id = 100, peer_id = new PeerChannel { channel_id = 200 } }],
+            chats = new() { { 200, group } }
+        };
+        var target = TelegramClient.DiscussionTarget(discussion);
+        Assert.Equal(group, target?.Chat);
+        Assert.Equal(100, target?.MessageId);
+        Assert.Null(TelegramClient.DiscussionTarget(new() { messages = [] }));
+        var result = new Updates { updates = [new UpdateMessageID { id = 5, random_id = 123 }] };
+        Assert.Equal(5, TelegramClient.SentMessageId(result, 123));
+        Assert.Equal(0, TelegramClient.SentMessageId(result, 456));
     }
 
     private static Message PhotoPost(int id, long album = 0) => new()

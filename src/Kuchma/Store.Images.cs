@@ -38,18 +38,21 @@ internal sealed partial class Store
         return best;
     }
 
-    public void Record(ImagePost image, Fingerprint hash, Match? match)
+    public void Record(ImagePost image, Fingerprint hash, Match? match, bool allowReply = false)
     {
+        long? randomId = allowReply && match != null && !AlreadyQueued(image)
+            ? Random.Shared.NextInt64(1, long.MaxValue) : null;
         using var transaction = connection.BeginTransaction();
         using var insert = Command("""
             INSERT INTO images (chat_id, message_id, media_id, album_id, posted_at, file_path,
-                sha256, pdq_hash, pdq_quality, matched_image_id, similarity)
-            VALUES ($chat, $message, $media, $album, $posted, $path, $sha, $pdq, $quality, $match, $score)
+                sha256, pdq_hash, pdq_quality, matched_image_id, similarity, reply_status, random_id)
+            VALUES ($chat, $message, $media, $album, $posted, $path, $sha, $pdq, $quality, $match, $score, $reply, $random)
             ON CONFLICT(chat_id, message_id) DO NOTHING
             """, ("$chat", image.ChatId), ("$message", image.MessageId), ("$media", image.MediaId),
             ("$album", image.AlbumId), ("$posted", image.PostedAt), ("$path", image.RelativePath),
             ("$sha", hash.Sha256), ("$pdq", hash.Pdq), ("$quality", hash.Quality),
-            ("$match", match?.Id), ("$score", match?.Score));
+            ("$match", match?.Id), ("$score", match?.Score),
+            ("$reply", randomId is null ? "skipped" : "pending"), ("$random", randomId));
         insert.Transaction = transaction;
         insert.ExecuteNonQuery();
         Advance(image.ChatId, image.MessageId, transaction);

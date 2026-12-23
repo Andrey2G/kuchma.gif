@@ -4,6 +4,8 @@ namespace Kuchma;
 
 internal interface ITelegram : IHistory
 {
+    Task<int?> ReplyAsync(long chatId, int messageId, long randomId,
+        string animationPath, string caption, CancellationToken ct);
     Task DownloadAsync(Message message, Stream output, CancellationToken ct);
 }
 
@@ -26,6 +28,30 @@ internal sealed class Worker(Settings settings, Store store, ITelegram telegram)
             {
                 Console.Error.WriteLine($"Chat {chatId} paused at its checkpoint ({error.GetType().Name}).");
                 success = false;
+            }
+        }
+        if (settings.Reply.Enabled)
+        {
+            foreach (long chatId in chats.Keys)
+            {
+                foreach (var reply in store.PendingReplies(chatId))
+                {
+                    ct.ThrowIfCancellationRequested();
+                    try
+                    {
+                        string score = reply.Score.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
+                        string caption = settings.Reply.Template.Replace("{similarity}", score);
+                        var sentId = await telegram.ReplyAsync(chatId, reply.MessageId, reply.RandomId,
+                            settings.Reply.Animation, caption, ct);
+                        store.CompleteReply(reply, sentId);
+                    }
+                    catch (Exception error) when (!ct.IsCancellationRequested)
+                    {
+                        Console.Error.WriteLine($"Reply pending for {chatId}/{reply.MessageId} ({error.GetType().Name}).");
+                        success = false;
+                        break;
+                    }
+                }
             }
         }
         return success;
@@ -73,7 +99,7 @@ internal sealed class Worker(Settings settings, Store store, ITelegram telegram)
             var match = best?.Score >= settings.Matching.SimilarityThreshold ? best : null;
             Console.WriteLine($"{chatId}/{message.id} quality={hash.Quality} earlier={best?.MessageId} " +
                 $"distance={best?.Distance} similarity={best?.Score:F2} match={match != null} history={history}");
-            store.Record(image, hash, match);
+            store.Record(image, hash, match, settings.Reply.Enabled && !history);
         }
         finally
         {

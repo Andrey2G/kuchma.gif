@@ -143,10 +143,36 @@ public class WorkerTests : IDisposable
         await worker.RunOnceAsync(source.Chats, default);
         Assert.Empty(store.PendingAnalysis(firstChat, folder.FullName));
         Assert.Equal(-2, Assert.Single(store.PendingAnalysis(options.Ollama, folder.FullName)).ChatId);
-        var different = new ImagePost(-1, 4, 77, null, DateTime.UtcNow, "other.jpg");
+        var different = new ImagePost(-1, 4, 77, null, DateTime.UtcNow, "-1/4.jpg");
         var sameVisual = ImageMatcher.Compute(one.Path) with { Sha256 = [2] };
         store.Record(different, sameVisual, null, analyze: true);
+        Assert.Empty(store.PendingAnalysis(firstChat, folder.FullName));
+        File.Copy(one.Path, Path.Combine(folder.FullName, "-1", "4.jpg"));
         Assert.Single(store.PendingAnalysis(firstChat, folder.FullName));
+    }
+
+    [Fact]
+    public async Task RetentionKeepsPendingFilesAndMatchingHistory()
+    {
+        var source = new Source();
+        using var store = new Store(Database);
+        var worker = new Worker(Options, store, source);
+        await worker.RunOnceAsync(source.Chats, default);
+        source.Posts[-1].Add(PhotoPost(1));
+        await worker.RunOnceAsync(source.Chats, default);
+        var enabled = Options with { Ollama = new() { Enabled = true, AllowedChatIds = [-1] } };
+        source.Posts[-1].Add(PhotoPost(2));
+        await new Worker(enabled, store, source).RunOnceAsync(source.Chats, default);
+        var pending = Assert.Single(store.PendingAnalysis(enabled.Ollama, folder.FullName));
+        var first = Path.Combine(folder.FullName, "-1", "1.jpg");
+        store.RemoveExpired(Options.Storage, DateTime.UtcNow);
+        Assert.True(File.Exists(first));
+        store.RemoveExpired(Options.Storage, DateTime.UtcNow.AddDays(31));
+        Assert.False(File.Exists(first));
+        Assert.True(File.Exists(pending.Path));
+        var third = new ImagePost(-1, 3, 42, null, DateTime.UtcNow, "-1/3.jpg");
+        Assert.Equal(1, store.FindBest(third, ImageMatcher.Compute(pending.Path), 50)?.MessageId);
+        Assert.Throws<InvalidDataException>(() => Store.ImagePath(folder.FullName, -1, 1, "../unexpected.jpg"));
     }
 
     private static Message PhotoPost(int id, long album = 0) => new()

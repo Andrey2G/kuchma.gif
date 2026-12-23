@@ -35,7 +35,7 @@ internal sealed record Settings
         if (!double.IsFinite(Matching.SimilarityThreshold) || Matching.SimilarityThreshold is <= 0 or > 100
             || Matching.MinimumQuality is < 0 or > 100)
             throw new InvalidDataException("Invalid matching threshold or minimum quality.");
-        if (Storage.RetentionDays < 0 || string.IsNullOrWhiteSpace(Storage.Database)
+        if (Storage.RetentionDays is < 0 or > 365000 || string.IsNullOrWhiteSpace(Storage.Database)
             || string.IsNullOrWhiteSpace(Storage.Images))
             throw new InvalidDataException("Check storage paths and retention.");
         if (Reply.Enabled && (!Reply.Template.Contains("{similarity}") || !File.Exists(Reply.Animation)))

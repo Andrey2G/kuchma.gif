@@ -25,14 +25,19 @@ internal sealed partial class Store
 
             // Send identical bytes once. Completing the item updates every pending copy.
             using var select = Command("""
-                SELECT id, file_path, sha256 FROM images WHERE id IN (
-                    SELECT MAX(id) FROM images WHERE chat_id=$chat AND analysis_status='pending'
-                    AND file_path IS NOT NULL GROUP BY sha256
-                ) ORDER BY id
+                SELECT id, file_path, sha256, message_id FROM images
+                WHERE chat_id=$chat AND analysis_status='pending' AND file_path IS NOT NULL
+                ORDER BY id
                 """, ("$chat", chat));
             using var rows = select.ExecuteReader();
+            var queued = new HashSet<string>();
             while (rows.Read())
-                pending.Add(new(rows.GetInt64(0), chat, Path.Combine(root, rows.GetString(1)), (byte[])rows[2]));
+            {
+                var path = ImagePath(root, chat, rows.GetInt32(3), rows.GetString(1));
+                var sha = (byte[])rows[2];
+                if (File.Exists(path) && queued.Add(Convert.ToHexString(sha)))
+                    pending.Add(new(rows.GetInt64(0), chat, path, sha));
+            }
         }
         return pending;
     }

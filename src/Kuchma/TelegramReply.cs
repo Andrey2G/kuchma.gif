@@ -19,10 +19,18 @@ internal sealed partial class TelegramClient
                 (target, messageId) = root;
             }
 
+            var reply = new InputReplyToMessage { reply_to_msg_id = messageId };
+            if (target is Channel group && group.flags.HasFlag(Channel.Flags.forum))
+            {
+                var page = await AwaitTelegram(client.Channels_GetMessages(group,
+                    [new InputMessageID { id = messageId }]), ct);
+                if (page.Messages.FirstOrDefault() is not Message post) return null;
+                reply = ForumReply(post);
+            }
+
             var file = await AwaitTelegram(client.UploadFileAsync(animationPath), ct);
             var gif = new InputMediaUploadedDocument(file, "image/gif", new DocumentAttributeAnimated(),
                 new DocumentAttributeFilename { file_name = Path.GetFileName(animationPath) });
-            var reply = new InputReplyToMessage { reply_to_msg_id = messageId };
             ct.ThrowIfCancellationRequested();
             var updates = await AwaitTelegram(client.Messages_SendMedia(target, gif, caption, randomId, reply), ct);
             return SentMessageId(updates, randomId);
@@ -38,6 +46,21 @@ internal sealed partial class TelegramClient
         {
             return null;
         }
+    }
+
+    internal static InputReplyToMessage ForumReply(Message message)
+    {
+        var reply = new InputReplyToMessage { reply_to_msg_id = message.id };
+        if (message.reply_to is MessageReplyHeader header && header.flags.HasFlag(MessageReplyHeader.Flags.forum_topic))
+        {
+            int topic = header.reply_to_top_id != 0 ? header.reply_to_top_id : header.reply_to_msg_id;
+            if (topic > 1 && topic != message.id)
+            {
+                reply.flags |= InputReplyToMessage.Flags.has_top_msg_id;
+                reply.top_msg_id = topic;
+            }
+        }
+        return reply;
     }
 
     internal static (ChatBase Chat, int MessageId)? DiscussionTarget(Messages_DiscussionMessage discussion)

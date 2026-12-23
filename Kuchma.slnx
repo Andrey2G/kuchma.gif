@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="src/Kuchma/Kuchma.csproj" />
+  <Project Path="tests/Kuchma.Tests/Kuchma.Tests.csproj" />
+</Solution>

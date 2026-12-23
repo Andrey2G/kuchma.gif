@@ -2,9 +2,32 @@
 
 A self-hosted Telegram client that detects reposted images in selected chats, remembers their history, and replies with `kuchma.gif` and a visual similarity score.
 
-**Status — design and implementation plan.** The application has yet to be built. The settings, examples, and checks below describe the intended behavior.
+**Status — implemented, pending live checks on your account and target hardware.** Replies and image descriptions default to off. The local tests use simulated Telegram and Ollama calls.
 
 The client signs in with your personal Telegram account. If someone posts a photo that appeared earlier **in the same chat**, the client can reply to the new post with the animation and a caption such as *Баян! Збіг — 97.66%*. The first appearance of that photo in a different chat starts a separate history.
+
+## Quick start
+
+Use the .NET 10 SDK or a newer SDK with .NET 10 installed. Run these commands in the repository root.
+
+```powershell
+dotnet test Kuchma.slnx
+dotnet run --project src/Kuchma -- --check appsettings.example.json
+```
+
+The check should print `Chats: 2. Replies: dry run. AI: False.` and exit without connecting to Telegram. For a first login on Windows, copy the example once.
+
+```powershell
+Copy-Item -LiteralPath appsettings.example.json -Destination appsettings.json
+```
+
+1. Edit `appsettings.json`. Replace the example IDs with your own active dialogs. Use signed Telegram IDs, e.g. `-123` for basic group 123 and `-1000000000123` for channel or supergroup 123. Set `InitialHistoryLimit` to zero to start with future posts only. Paths are relative to the settings file.
+2. Set `TELEGRAM_API_ID` and `TELEGRAM_API_HASH` in the process environment using your [Telegram app credentials](https://my.telegram.org). Optionally set `TELEGRAM_PHONE`. Keep the local settings, credentials, and `data/kuchma.session` private.
+3. Run `dotnet run --project src/Kuchma -- --login` interactively. Follow the hidden prompts and confirm the number of resolved chats. A second run should reuse the session.
+4. Run `dotnet run --project src/Kuchma -- --once` for one poll or `dotnet run --project src/Kuchma -- --run` for continuous polling. The default is `--run`. Stop with Ctrl+C. Use only one worker per account.
+5. Test in a controlled chat first. To allow replies, supply your own `assets/kuchma.gif` and set `Reply.Enabled` to `true`. To enable eligible descriptions, install Ollama, run `ollama pull qwen3-vl:2b-instruct`, set `Ollama.AllowedChatIds`, then enable `Ollama.Enabled`. Restart after changing settings.
+
+Dry-run mode still downloads and indexes media. A match observed while replies are disabled is never queued for later sending. If replies were previously enabled, pending retries remain paused until re-enabled.
 
 ## How it works
 
@@ -41,7 +64,7 @@ The dotted branch reads pending work across all configured chats. It runs indepe
 
 1. Sign in once using your own [Telegram application credentials](https://my.telegram.org) and save a dedicated user session. No bot token is needed. Keep credentials, session files, the database, and downloaded media out of version control.
 2. Poll the configured chats every 30 seconds. On the first run, record the latest message ID as the boundary for each chat. Optionally index up to 1,000 recent messages through that boundary **without replying**. Preserve the boundary across restarts. A history limit of zero starts with future messages only.
-3. [Page through history](https://core.telegram.org/api/offsets) above the saved checkpoint and process messages oldest first. Accept Telegram photos and still images sent as files. Skip outgoing messages, stickers, animations, and unrelated media. Advance the checkpoint for skipped messages too.
+3. [Page through history](https://core.telegram.org/api/offsets) above the saved checkpoint and process messages oldest first. Accept Telegram photos and JPEG, PNG, WebP or BMP documents. Skip outgoing, protected, disappearing, sticker, animated, corrupt, and unrelated media. The decoder accepts up to 64 MiB and 32 megapixels. Advance the checkpoint for skipped messages too.
 4. Download each image, find its best earlier match, then commit the image record, any pending work, and the chat checkpoint in one SQLite transaction. A temporary download failure pauses that chat at the failed message. Other chats can continue.
 5. Send pending replies after the commit. Store the Telegram [`random_id`](https://core.telegram.org/method/messages.sendMedia) before sending and reuse it on retries. Respect Telegram flood waits. Dry runs record the proposed match without queuing a future send.
 
@@ -87,7 +110,7 @@ Add a vector index only if measured search time becomes a problem or the goal ex
 | `images` — match and reply | Earlier image ID, similarity, reply status, send random ID, sent message ID |
 | `images` — optional analysis | Description, extracted text, analysis status |
 
-Keep two tables. Make `(chat_id, message_id)` unique in `images` so replaying a page cannot create duplicate records. Keep relative paths to simplify migration. After the retention period, remove original files only when no pending task needs them. Retain fingerprints and message references for future matching.
+Keep two tables. Make `(chat_id, message_id)` unique in `images` so replaying a page cannot create duplicate records. Keep relative paths to simplify migration. The worker checks retention at startup and daily thereafter. It removes originals older than `Storage.RetentionDays` only after pending work finishes. Set this value to zero to disable cleanup. Retain fingerprints and message references for future matching.
 
 ## Optional image descriptions
 
@@ -122,9 +145,9 @@ Keep the Ollama service running. Manage only the configured model through the [O
 
 Unloading a shared model can affect other clients using it. Use a dedicated Ollama instance if another application needs the same model to stay resident.
 
-## Proposed configuration
+## Configuration
 
-Example `appsettings.json` with placeholder chat IDs. Replies and AI start disabled. The analysis allowlist is a subset of the monitored chats.
+The [example settings](appsettings.example.json) use placeholder chat IDs. Replies and AI start disabled. The analysis allowlist is a subset of the monitored chats.
 
 ```json
 {
@@ -164,9 +187,9 @@ Example `appsettings.json` with placeholder chat IDs. Replies and AI start disab
 
 ## Step-by-step implementation plan
 
-Keep the solution small. The proposed `src/Kuchma/` project contains the entry point, settings, polling worker, Telegram client, image matcher, SQLite access, and optional Ollama client. Put tests and sample images in `tests/Kuchma.Tests/`. The worker needs no web server, message broker, or Docker deployment.
+Keep the solution small. The `src/Kuchma/` project contains the entry point, settings, polling worker, Telegram client, image matcher, SQLite access, and optional Ollama client. Put tests and sample images in `tests/Kuchma.Tests/`. The worker needs no web server, message broker, or Docker deployment.
 
-Each step includes a check to complete before moving on.
+The steps below map to the implementation commits. Local checks cover simulated Telegram and Ollama responses, real SQLite and PDQ, and a Windows-to-emulated-ARM64 migration using synthetic images. Live sign-in, delivery, model performance, continuous operation on the SER8, and the final Graviton cutover require checks on the target systems.
 
 | Step | Work | Expected result |
 | ---: | --- | --- |
@@ -191,8 +214,17 @@ Use two controlled test chats, A and B. Start with replies disabled and an empty
 
 ### Moving from SER8 to AWS
 
-Start on Windows x64 on the SER8. Run the console application interactively during testing, then as a Windows Service for continuous polling. For [AWS t4g.large](https://aws.amazon.com/ec2/instance-types/t4/), target `linux-arm64` under systemd and verify the native image decoder against the Windows fixtures. Decoder differences can affect PDQ scores.
+Publish a Windows build for the SER8 and a self-contained ARM64 build for Graviton. Keep configuration, private sessions, media, and the SQLite database outside the published binaries.
 
-The instance has 8 GiB RAM and two burstable Graviton2 vCPUs with a 30% baseline per vCPU. Monitor memory and CPU credits during sustained analysis. [Ollama supports Linux ARM64](https://docs.ollama.com/linux).
+```powershell
+dotnet publish src/Kuchma -c Release -r win-x64 --self-contained -o artifacts/win-x64
+dotnet publish src/Kuchma -c Release -r linux-arm64 --self-contained -o artifacts/linux-arm64
+```
 
-Stop the SER8 worker, take a consistent SQLite backup, copy retained media and configuration, and sign in securely on the target. Verify the checkpoints in dry-run mode before enabling replies. Keep only one active polling worker for the account.
+The Windows executable can run as a Windows Service named `Kuchma` with arguments `--run "C:\path\to\appsettings.json"`. Sign in interactively first, and give the service account access to the same credentials, session and data directory. On Linux, use the ARM64 executable under systemd with the absolute settings path.
+
+1. Stop the source worker. Take a consistent SQLite backup and copy the retained images with the same relative paths. Preserve the original data until cutover has been verified.
+2. Run `Kuchma.exe --verify C:\path\to\appsettings.json` on Windows. Copy the configuration with replies and AI disabled. On Linux run `./Kuchma --verify /path/to/appsettings.json`. This opens the existing database read-only, checks SQLite integrity, prints chat checkpoints and recomputes SHA-256, PDQ and quality for every retained file. Compare the checkpoints and counts. Investigate any mismatch before continuing.
+3. Supply credentials separately, run `--login` on the target, and check one poll with `--once`. Dry-run polling advances checkpoints, so any matches observed during that poll will stay silent. Keep the source stopped when enabling the new worker.
+
+[AWS t4g.large](https://aws.amazon.com/ec2/instance-types/t4/) has 8 GiB RAM and two burstable Graviton2 vCPUs with a 30% baseline per vCPU. Monitor memory and CPU credits during sustained analysis. [Ollama supports Linux ARM64](https://docs.ollama.com/linux).

@@ -175,6 +175,30 @@ public class WorkerTests : IDisposable
         Assert.Throws<InvalidDataException>(() => Store.ImagePath(folder.FullName, -1, 1, "../unexpected.jpg"));
     }
 
+    [Fact]
+    public async Task MigratedFilesVerifyWithoutTelegramAndChangedBytesAreRejected()
+    {
+        var source = new Source();
+        using (var store = new Store(Database))
+        {
+            var worker = new Worker(Options, store, source);
+            await worker.RunOnceAsync(source.Chats, default);
+            source.Posts[-1].Add(PhotoPost(1));
+            Assert.True(await worker.RunOnceAsync(source.Chats, default));
+        }
+        string destination = Path.Combine(folder.FullName, "migrated");
+        Directory.CreateDirectory(Path.Combine(destination, "-1"));
+        var target = new StorageSettings { Database = Path.Combine(destination, "copy.db"), Images = destination };
+        File.Copy(Database, target.Database);
+        var copy = Path.Combine(destination, "-1", "1.jpg");
+        File.Copy(Path.Combine(folder.FullName, "-1", "1.jpg"), copy);
+        var before = File.ReadAllBytes(target.Database);
+        Assert.Equal(1, Store.Verify(target));
+        Assert.Equal(before, File.ReadAllBytes(target.Database));
+        File.WriteAllText(copy, "broken");
+        Assert.Throws<InvalidDataException>(() => Store.Verify(target));
+    }
+
     private static Message PhotoPost(int id, long album = 0) => new()
     {
         id = id, grouped_id = album, date = DateTime.UtcNow,

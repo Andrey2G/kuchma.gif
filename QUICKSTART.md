@@ -52,12 +52,15 @@ After the first poll, have **another account** send the same image file twice in
 ollama pull qwen3-vl:2b-instruct
 ```
 
-In `appsettings.json`, set `Ollama.Endpoint` to the base URL. Kuchma adds `/api` automatically.
+In `appsettings.json`, set `Ollama.Endpoint` to the base URL reachable from Kuchma. Kuchma adds `/api` automatically. Ollama defaults to `11434`, but [`OLLAMA_HOST`](https://docs.ollama.com/faq#how-can-i-expose-ollama-on-my-network) can change the listening port.
 
-- If Ollama runs **on the same machine**, keep the default `http://localhost:11434`.
-- If Ollama runs **on another machine**, use its hostname or private IP and port, for example `http://192.168.1.50:11434`. Run `hostname -I` on the Linux server to find its IP addresses. Ollama [only accepts local connections by default](https://docs.ollama.com/faq#how-can-i-expose-ollama-on-my-network).
+- **Native Linux** — Run `sudo ss -ltnp | grep ollama` on the Ollama server to see the listening ports. For `127.0.0.1:11434`, use `http://localhost:11434` on that machine.
+- **Ollama in Docker** — Check `PORTS` in `docker ps`. For `0.0.0.0:18080->11434/tcp`, use `http://localhost:18080` from the Docker host. The port before the arrow is the [published host port](https://docs.docker.com/engine/network/port-publishing/). If you see only `11434/tcp`, Docker hasn't published a host port.
+- **Both services on the same Compose network** — Use the [service name and container port](https://docs.docker.com/compose/how-tos/networking/), for example `http://ollama:11434`.
 
-From the machine running Kuchma, [list the installed models](https://docs.ollama.com/api/tags). Replace the base URL below if needed and look for `qwen3-vl:2b-instruct` in the response.
+If Kuchma runs on **another machine**, use the server's hostname or private IP and the port reachable over the network, for example `http://192.168.1.50:18080`. Run `hostname -I` on the Linux server to find its IP addresses. A port bound only to `127.0.0.1` is local to that machine.
+
+From the machine or container running Kuchma, [list the installed models](https://docs.ollama.com/api/tags). Replace the base URL below with your endpoint and look for `qwen3-vl:2b-instruct` in the response.
 
 ```bash
 curl -fsS http://localhost:11434/api/tags

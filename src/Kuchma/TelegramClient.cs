@@ -19,6 +19,7 @@ internal sealed partial class TelegramClient : IDisposable
             "api_id" => apiId.ToString(CultureInfo.InvariantCulture),
             "api_hash" => apiHash,
             "device_model" => deviceModel,
+            "app_version" => typeof(TelegramClient).Assembly.GetName().Version!.ToString(3),
             "session_pathname" => sessionPath,
             "user_id" when string.IsNullOrWhiteSpace(phone) => "-1", // Reuse this file's signed-in user.
             "phone_number" => string.IsNullOrWhiteSpace(phone) ? Prompt(key) : phone,

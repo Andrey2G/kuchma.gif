@@ -25,12 +25,28 @@ public class TelegramTests
         var settings = new ReplySettings();
         var (text, entities) = TelegramClient.ReplyCaption(source, post, settings.TemplateFor(post));
         const string link = "https://t.me/sample/42";
-        Assert.Equal($"Це ж було вже! Перше згадування — {link}", text);
-        var entity = Assert.IsType<MessageEntityUrl>(Assert.Single(entities!));
-        Assert.Equal(link, text.Substring(entity.offset, entity.length));
+        Assert.Equal("Це ж було вже! Перше згадування — тут", text);
+        var entity = Assert.IsType<MessageEntityTextUrl>(Assert.Single(entities!));
+        Assert.Equal(link, entity.url);
+        Assert.Equal("тут", text.Substring(entity.offset, entity.length));
 
         var linkOnly = settings with { LinkTemplate = "{first_seen}" };
         Assert.Equal(link, TelegramClient.ReplyCaption(source, post, linkOnly.TemplateFor(post)).Text);
+    }
+
+    [Fact]
+    public void ImageCaptionKeepsCustomLabelsClickableAfterScoreAndEmojiSubstitution()
+    {
+        var source = new Channel { id = 123 };
+        var post = new PendingReply(TelegramClient.MarkedId(source), 91, 1234, 95.3125, 42, false);
+        const string template = "📷 {similarity}% [перший допис 🔗]({first_seen}) або {first_seen} і [тут]({first_seen}).";
+        var (text, entities) = TelegramClient.ReplyCaption(source, post, template);
+        const string link = "https://t.me/c/123/42";
+        Assert.Equal($"📷 95.31% перший допис 🔗 або {link} і тут.", text);
+        Assert.Equal(["перший допис 🔗", link, "тут"], entities!.Select(e => text.Substring(e.offset, e.length)));
+        Assert.Equal(link, Assert.IsType<MessageEntityTextUrl>(entities![0]).url);
+        Assert.IsType<MessageEntityUrl>(entities[1]);
+        Assert.Equal(link, Assert.IsType<MessageEntityTextUrl>(entities[2]).url);
     }
 
     [Fact]
@@ -40,6 +56,9 @@ public class TelegramTests
         var basic = TelegramClient.ReplyCaption(new Chat { id = 123 }, post, "{first_seen} {similarity}%");
         Assert.Equal("#42 100%", basic.Text);
         Assert.Null(basic.Entities);
+        var labeled = TelegramClient.ReplyCaption(new Chat { id = 123 }, post, "Вже було [тут]({first_seen})");
+        Assert.Equal("Вже було #42", labeled.Text);
+        Assert.Null(labeled.Entities);
         var legacy = TelegramClient.ReplyCaption(new Channel { id = 123 }, post, "{similarity}%");
         Assert.Equal("100%", legacy.Text);
         Assert.Null(legacy.Entities);

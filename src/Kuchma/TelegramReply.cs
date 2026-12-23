@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using TL;
 
 namespace Kuchma;
@@ -69,19 +70,35 @@ internal sealed partial class TelegramClient
         };
     }
 
+    [GeneratedRegex(@"\[(?<label>[^\[\]\r\n]*)\]\(\{first_seen\}\)|\{first_seen\}")]
+    private static partial Regex FirstSeenLink();
+
     internal static (string Text, MessageEntity[]? Entities) ReplyCaption(ChatBase source, PendingReply post, string template)
     {
         var score = post.Score.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
         var text = template.Replace("{similarity}", score);
         // Basic groups have no Telegram message links.
         if (source is not Channel channel)
-            return (text.Replace("{first_seen}", $"#{post.FirstSeenId}"), null);
+            return (FirstSeenLink().Replace(text, $"#{post.FirstSeenId}"), null);
 
         string path = string.IsNullOrEmpty(channel.username) ? $"c/{channel.ID}" : channel.username;
         string link = $"https://t.me/{path}/{post.FirstSeenId}";
-        text = text.Replace("{first_seen}", link);
-        int offset = text.IndexOf(link, StringComparison.Ordinal);
-        return (text, offset < 0 ? null : [new MessageEntityUrl { offset = offset, length = link.Length }]);
+        var entities = new List<MessageEntity>();
+        int shift = 0;
+        string caption = FirstSeenLink().Replace(text, match =>
+        {
+            string label = match.Groups["label"].Value;
+            bool custom = !string.IsNullOrWhiteSpace(label);
+            string visible = custom ? label : link;
+            MessageEntity entity = custom ? new MessageEntityTextUrl { url = link } : new MessageEntityUrl();
+            // Telegram counts UTF-16 units in the rendered caption, just like string.Length.
+            entity.offset = match.Index + shift;
+            entity.length = visible.Length;
+            entities.Add(entity);
+            shift += visible.Length - match.Length;
+            return visible;
+        });
+        return (caption, entities.Count == 0 ? null : [.. entities]);
     }
 
     internal static InputReplyToMessage ForumReply(Message message)

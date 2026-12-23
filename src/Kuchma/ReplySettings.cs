@@ -6,8 +6,8 @@ internal sealed record ReplySettings
     public string? Animations { get; init; }
     public string? Animation { get; init; } // Older configurations can still pin a single GIF.
     public string RepeatVideo { get; init; } = "assets/kuchma.mp4";
-    public string Template { get; init; } = "Баян! Збіг — {similarity}%. Перша публікація — {first_seen}";
-    public string LinkTemplate { get; init; } = "Це ж було вже! Перше згадування — {first_seen}";
+    public string Template { get; init; } = "Баян! Збіг — {similarity}%. Перша публікація — [тут]({first_seen})";
+    public string LinkTemplate { get; init; } = "Це ж було вже! Перше згадування — [тут]({first_seen})";
 
     public void Validate()
     {

@@ -8,7 +8,7 @@ public class WorkerTests : IDisposable
     private string Database => Path.Combine(folder.FullName, "worker.db");
     private Settings Options => new()
     {
-        Telegram = new() { Chats = [-1, -2], InitialHistoryLimit = 0 },
+        Telegram = new() { Chats = [-1, -2] },
         Storage = new() { Database = Database, Images = folder.FullName }
     };
     public void Dispose() => folder.Delete(true);
@@ -29,8 +29,8 @@ public class WorkerTests : IDisposable
         public Dictionary<long, string> Chats { get; } = new() { [-1] = "A", [-2] = "B" };
         public Dictionary<long, List<Message>> Posts { get; } = new() { [-1] = [], [-2] = [] };
 
-        public Task<IReadOnlyList<MessageBase>> GetHistoryAsync(long chatId, int offsetId, int limit, CancellationToken ct) =>
-            Task.FromResult<IReadOnlyList<MessageBase>>(Posts[chatId].Where(m => offsetId == 0 || m.id < offsetId)
+        public Task<IReadOnlyList<MessageBase>> GetHistoryAsync(long chatId, int offsetId, int minId, int limit, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<MessageBase>>(Posts[chatId].Where(m => m.id > minId && (offsetId == 0 || m.id < offsetId))
                 .OrderByDescending(m => m.id).Take(limit).ToArray());
 
         public async Task DownloadAsync(Message message, Stream output, CancellationToken ct)
@@ -131,14 +131,18 @@ public class WorkerTests : IDisposable
     {
         var source = new Source();
         source.Posts[-1].AddRange([PhotoPost(1), PhotoPost(2)]);
+        var gif = Path.Combine(folder.FullName, "first.gif");
+        File.WriteAllBytes(gif, []);
         var live = Options with
         {
             Telegram = new() { Chats = [-1, -2], InitialHistoryLimit = 5 },
-            Reply = new() { Enabled = true }
+            Reply = new() { Enabled = true, Animations = folder.FullName }
         };
         using (var store = new Store(Database))
         {
             Assert.True(await new Worker(live, store, source).RunOnceAsync(source.Chats, default));
+            Assert.Equal(2, store.ReadCheckpoint(-1)?.LastId);
+            Assert.False(Directory.Exists(Path.Combine(folder.FullName, "-1")));
             Assert.Empty(source.Attempts);
             source.Posts[-1].Add(PhotoPost(3));
             Assert.True(await new Worker(Options, store, source).RunOnceAsync(source.Chats, default));
@@ -149,7 +153,7 @@ public class WorkerTests : IDisposable
             Assert.False(await new Worker(live, store, source).RunOnceAsync(source.Chats, default));
             var pending = Assert.Single(store.PendingReplies(-1, live.Matching));
             Assert.Equal(4, pending.MessageId);
-            Assert.Equal(1, pending.FirstSeenId);
+            Assert.Equal(3, pending.FirstSeenId);
             Assert.Empty(store.PendingReplies(-2, live.Matching));
         }
         source.FailReply = false;
@@ -159,7 +163,7 @@ public class WorkerTests : IDisposable
         Assert.True(await worker.RunOnceAsync(source.Chats, default));
         Assert.Equal(2, source.Attempts.Count);
         Assert.Equal(source.Attempts[0], source.Attempts[1]);
-        Assert.Equal((-1L, 4, source.Attempts[0].Random, "Баян! Збіг — 100%. Перша публікація — #1", live.Reply.RepeatVideo),
+        Assert.Equal((-1L, 4, source.Attempts[0].Random, "Баян! Збіг — 100%. Перша публікація — #3", gif),
             source.Attempts[0]);
         Assert.Empty(reopened.PendingReplies(-1, live.Matching));
     }

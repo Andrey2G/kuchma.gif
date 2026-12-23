@@ -4,7 +4,7 @@ namespace Kuchma;
 
 internal interface IHistory
 {
-    Task<IReadOnlyList<MessageBase>> GetHistoryAsync(long chatId, int offsetId, int limit, CancellationToken ct);
+    Task<IReadOnlyList<MessageBase>> GetHistoryAsync(long chatId, int offsetId, int minId, int limit, CancellationToken ct);
 }
 
 internal sealed class Poller(Store store, IHistory source, TelegramSettings settings)
@@ -15,12 +15,14 @@ internal sealed class Poller(Store store, IHistory source, TelegramSettings sett
         var checkpoint = store.ReadCheckpoint(chatId);
         if (checkpoint is null)
         {
-            var latest = await source.GetHistoryAsync(chatId, 0, 1, ct);
-            checkpoint = store.BeginChat(chatId, title, latest.FirstOrDefault()?.ID ?? 0,
-                settings.InitialHistoryLimit > 0);
+            var latest = await source.GetHistoryAsync(chatId, offsetId: 0, minId: 0, limit: 1, ct);
+            int lastId = latest.FirstOrDefault()?.ID ?? 0;
+            store.BeginChat(chatId, title, lastId, backfill: false);
+            Console.WriteLine($"Chat {chatId} initialized at message {lastId}.");
+            return;
         }
 
-        // Freeze the first-run boundary, even if new posts arrive during backfill or a restart.
+        // Only older databases can have a history import in progress.
         if (checkpoint.LastId < checkpoint.Boundary)
         {
             var history = await ReadAsync(chatId, checkpoint.LastId, checkpoint.Boundary + 1,
@@ -48,13 +50,13 @@ internal sealed class Poller(Store store, IHistory source, TelegramSettings sett
         var messages = new List<MessageBase>();
         while (messages.Count < limit)
         {
-            var page = await source.GetHistoryAsync(chatId, offset, Math.Min(100, limit - messages.Count), ct);
+            var page = await source.GetHistoryAsync(chatId, offset, after, Math.Min(100, limit - messages.Count), ct);
             if (page.Count == 0) break;
             int oldest = page.Min(m => m.ID);
             if (offset != 0 && oldest >= offset)
                 throw new InvalidDataException("Telegram history did not advance.");
             messages.AddRange(page.Where(m => m.ID > after && (offset == 0 || m.ID < offset)));
-            if (oldest <= after) break;
+            if (oldest <= after + 1) break;
             offset = oldest;
         }
         return messages.DistinctBy(m => m.ID).OrderBy(m => m.ID);

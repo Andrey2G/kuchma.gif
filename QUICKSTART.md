@@ -27,7 +27,6 @@ In `appsettings.json`, replace the sample `Telegram.Chats` array with your [sign
 | --- | --- | --- |
 | `Telegram.DeviceModel` | `kuchma.gif` | Device label in Telegram → Settings → Devices. |
 | `Telegram.PollingIntervalSeconds` | `60` | Use `120` to check every two minutes. |
-| `Telegram.InitialHistoryLimit` | `1000` | Set `0` before the first poll to start with new messages only. |
 | `Matching.SimilarityThreshold` | `95` | Minimum similarity in percent. Higher values require a closer match. |
 | `Matching.MinimumQuality` | `50` | Minimum fingerprint quality for comparing visually similar images. |
 | `Storage.RetentionDays` | `30` | Days to keep downloaded images. Set `0` to keep them indefinitely. |
@@ -42,7 +41,9 @@ dotnet run --project src/Kuchma -- --login
 dotnet run --project src/Kuchma -- --once
 ```
 
-After the first poll, have **another account** send the same image file twice in separate messages to one configured chat. Run `--once` again and look for `match=True` on the second copy.
+The first poll of each new chat saves the latest message ID (or `0` for an empty chat) and skips existing messages. Later polls process only newer messages.
+
+Have **another account** send the same image file twice in separate messages to one configured chat. Run `--once` again and look for `match=True` on the second copy.
 
 ## 5. Enable optional features
 

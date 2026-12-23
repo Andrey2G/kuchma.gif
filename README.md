@@ -8,6 +8,8 @@ The client signs in with your personal Telegram account. If someone posts a phot
 
 ## Quick start
 
+The [Telegram setup and first repost test](docs/telegram-setup.md) walks you through getting an API ID and hash, choosing a chat, and detecting a duplicate without sending a reply.
+
 Use the .NET 10 SDK or a newer SDK with .NET 10 installed. Run these commands in the repository root.
 
 ```powershell

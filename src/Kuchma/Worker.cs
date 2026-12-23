@@ -75,9 +75,19 @@ internal sealed class Worker(Settings settings, Store store, ITelegram telegram)
         return success;
     }
 
+    private bool SkipOwnMessage(Message message)
+    {
+        if ((message.flags & Message.Flags.out_) == 0) return false;
+        if (!settings.Telegram.IncludeOwnMessages) return true;
+
+        // Our GIF and MP4 replies can contain a first-seen link. Never match it on the next poll.
+        return message.reply_to != null && message.media is MessageMediaDocument
+            { document: Document { mime_type: "image/gif" or "video/mp4" } };
+    }
+
     private async Task<(int Images, int Links)> ProcessAsync(long chatId, MessageBase record, bool history, CancellationToken ct)
     {
-        if (record is not Message message)
+        if (record is not Message message || SkipOwnMessage(message))
         {
             store.Advance(chatId, record.ID);
             return default;

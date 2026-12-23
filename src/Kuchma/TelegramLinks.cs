@@ -7,7 +7,7 @@ internal sealed partial class TelegramClient
 {
     internal static string[] ExtractLinks(Message message)
     {
-        if ((message.flags & (Message.Flags.out_ | Message.Flags.noforwards)) != 0 ||
+        if ((message.flags & Message.Flags.noforwards) != 0 ||
             message.ttl_period != 0 || message.media is MessageMediaPhoto { ttl_seconds: not 0 }
                 or MessageMediaDocument { ttl_seconds: not 0 })
             return [];

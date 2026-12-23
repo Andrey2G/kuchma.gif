@@ -11,6 +11,7 @@ public class SettingsTests
         Assert.False(Valid.Reply.Enabled);
         Assert.False(Valid.Ollama.Enabled);
         Assert.Equal("kuchma.gif", Valid.Telegram.DeviceModel);
+        Assert.True(Valid.Telegram.IncludeOwnMessages);
         Assert.Equal(60, Valid.Telegram.PollingIntervalSeconds);
         Assert.Equal(95, Valid.Matching.SimilarityThreshold);
     }
@@ -21,11 +22,12 @@ public class SettingsTests
         var file = Path.GetTempFileName();
         try
         {
-            File.WriteAllText(file, """{"Telegram":{"Chats":[-123],"DeviceModel":"Kuchma SER8","PollingIntervalSeconds":120}}""");
+            File.WriteAllText(file, """{"Telegram":{"Chats":[-123],"DeviceModel":"Kuchma SER8","IncludeOwnMessages":false,"PollingIntervalSeconds":120}}""");
             var settings = Settings.Read(file);
             settings.Validate();
             var telegram = settings.Telegram;
             Assert.Equal("Kuchma SER8", telegram.DeviceModel);
+            Assert.False(telegram.IncludeOwnMessages);
             Assert.Equal(120, telegram.PollingIntervalSeconds);
         }
         finally

@@ -90,10 +90,10 @@ public class TelegramLinkTests
     }
 
     [Fact]
-    public void SkipsOutgoingProtectedAndExpiringMessages()
+    public void SkipsProtectedAndExpiringMessages()
     {
         const string url = "https://example.org";
-        Assert.Empty(TelegramClient.ExtractLinks(new Message { message = url, flags = Message.Flags.out_ }));
+        Assert.Equal([url], TelegramClient.ExtractLinks(new Message { message = url, flags = Message.Flags.out_ }));
         Assert.Empty(TelegramClient.ExtractLinks(new Message { message = url, flags = Message.Flags.noforwards }));
         Assert.Empty(TelegramClient.ExtractLinks(new Message { message = url, ttl_period = 30 }));
         Assert.Empty(TelegramClient.ExtractLinks(new Message

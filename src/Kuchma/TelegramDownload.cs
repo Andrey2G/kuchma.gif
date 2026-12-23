@@ -6,7 +6,7 @@ internal sealed partial class TelegramClient
 {
     public static bool IsImage(Message message)
     {
-        if ((message.flags & (Message.Flags.out_ | Message.Flags.noforwards)) != 0)
+        if ((message.flags & Message.Flags.noforwards) != 0)
             return false;
 
         return message.media switch

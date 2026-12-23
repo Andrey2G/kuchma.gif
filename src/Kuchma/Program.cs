@@ -25,14 +25,15 @@ try
     if (!logging)
     {
         Console.WriteLine($"Chats: {settings.Telegram.Chats.Length}. " +
+            $"IncludeOwnMessages: {settings.Telegram.IncludeOwnMessages}. " +
             $"Replies: {(settings.Reply.Enabled ? "enabled" : "dry run")}. AI: {settings.Ollama.Enabled}.");
         if (mode == "--verify") Store.Verify(settings.Storage);
         return 0;
     }
 
-    Log.Information("Kuchma {Version} started mode={Mode} chats={ChatCount} replies={Replies} AI={AI} interval={Interval}s threshold={Threshold}%",
+    Log.Information("Kuchma {Version} started mode={Mode} chats={ChatCount} includeOwnMessages={IncludeOwnMessages} replies={Replies} AI={AI} interval={Interval}s threshold={Threshold}%",
         typeof(KuchmaService).Assembly.GetName().Version!.ToString(3), mode, settings.Telegram.Chats.Length,
-        settings.Reply.Enabled ? "enabled" : "dry run", settings.Ollama.Enabled,
+        settings.Telegram.IncludeOwnMessages, settings.Reply.Enabled ? "enabled" : "dry run", settings.Ollama.Enabled,
         settings.Telegram.PollingIntervalSeconds, settings.Matching.SimilarityThreshold);
     var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { DisableDefaults = true });
     builder.Services.AddWindowsService(options => options.ServiceName = "Kuchma");

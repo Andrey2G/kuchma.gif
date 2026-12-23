@@ -54,6 +54,7 @@ internal sealed record TelegramSettings
 {
     public string DeviceModel { get; init; } = "kuchma.gif";
     public long[] Chats { get; init; } = [];
+    public bool IncludeOwnMessages { get; init; } = true;
     public int PollingIntervalSeconds { get; init; } = 60;
     // Only used to resume an interrupted history import from an older release.
     public int InitialHistoryLimit { get; init; } = 1000;

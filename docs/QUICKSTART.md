@@ -26,6 +26,7 @@ In `appsettings.json`, replace the sample `Telegram.Chats` array with your [sign
 | Setting | Default | What to change |
 | --- | --- | --- |
 | `Telegram.DeviceModel` | `kuchma.gif` | Device label in Telegram → Settings → Devices. |
+| `Telegram.IncludeOwnMessages` | `true` | Match your own links and photos. Set to `false` to skip messages from the signed-in account. |
 | `Telegram.PollingIntervalSeconds` | `60` | Use `120` to check every two minutes. |
 | `Matching.SimilarityThreshold` | `95` | Minimum image similarity in percent. Links always require an exact match. |
 | `Matching.MinimumQuality` | `50` | Minimum fingerprint quality for comparing visually similar images. |
@@ -43,9 +44,9 @@ dotnet run --project src/Kuchma -- --once
 
 The first poll of each new chat saves the latest message ID (or `0` for an empty chat) and skips existing messages. Later polls process only newer messages.
 
-Have **another account** send the same image or URL (for example, `https://example.org/news/42`) twice in separate messages to one configured chat. Run `--once` again and look for `match=True` on the second post.
+Send the same image or URL (for example, `https://example.org/news/42`) twice in separate messages to one configured chat. If `Telegram.IncludeOwnMessages` is `false`, send them from another account. Run `--once` again and look for `match=True` on the second post.
 
-Kuchma compares URLs in messages and captions exactly as posted, including case, query parameters, and fragments. For linked text it uses the destination URL. It stores URLs locally without opening them.
+Kuchma compares URLs in messages and captions exactly as posted, including case, query parameters, and fragments. For linked text it uses the destination URL. It stores URLs locally without opening them. To avoid reacting to its own replies, Kuchma skips captions on outgoing GIF and MP4 replies.
 
 ## 5. Enable optional features
 

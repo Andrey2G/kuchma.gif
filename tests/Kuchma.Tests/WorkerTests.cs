@@ -168,6 +168,94 @@ public class WorkerTests : IDisposable
         Assert.Empty(reopened.PendingReplies(-1, live.Matching));
     }
 
+    private Worker WorkerWithReplies(Store store, Source source, bool? includeOwn = null)
+    {
+        var options = Options with { Reply = new() { Enabled = true, Animations = folder.FullName } };
+        if (includeOwn.HasValue)
+            options = options with { Telegram = options.Telegram with { IncludeOwnMessages = includeOwn.Value } };
+        File.WriteAllBytes(Path.Combine(folder.FullName, "first.gif"), []);
+        return new Worker(options, store, source);
+    }
+
+    [Fact]
+    public async Task MatchesTheSecondOfTwoOwnLinksInOnePollByDefault()
+    {
+        const string url = "https://google.com";
+        var source = new Source();
+        using var store = new Store(Database);
+        var worker = WorkerWithReplies(store, source);
+        await worker.RunOnceAsync(source.Chats, default);
+        foreach (string text in new[] { "test", url, "test", "test 2", url })
+            source.Posts[-1].Add(new Message
+            {
+                id = source.Posts[-1].Count + 1, flags = Message.Flags.out_, message = text,
+                entities = text == url ? [new MessageEntityUrl { length = url.Length }] : []
+            });
+
+        Assert.True(await worker.RunOnceAsync(source.Chats, default));
+        var reply = Assert.Single(source.Attempts);
+        Assert.Equal(5, reply.Id);
+        Assert.EndsWith("#2", reply.Caption);
+        Assert.EndsWith(".gif", reply.Media);
+        Assert.Equal(5, store.ReadCheckpoint(-1)?.LastId);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task OwnPhotoAndCaptionFollowTheSameSwitchAndCheckpoint(bool includeOwn)
+    {
+        const string url = "https://example.org/news";
+        var source = new Source();
+        using var store = new Store(Database);
+        var worker = WorkerWithReplies(store, source, includeOwn);
+        await worker.RunOnceAsync(source.Chats, default);
+        var own = PhotoPost(1);
+        own.flags = Message.Flags.out_;
+        own.message = url;
+        source.Posts[-1].Add(own);
+        Assert.True(await worker.RunOnceAsync(source.Chats, default));
+        Assert.Equal(1, store.ReadCheckpoint(-1)?.LastId);
+        Assert.Equal(includeOwn, File.Exists(Path.Combine(folder.FullName, "-1", "1.jpg")));
+
+        source.Posts[-1].AddRange([
+            new Message { id = 2, message = url }, PhotoPost(3),
+            new Message { id = 4, message = url }, PhotoPost(5)
+        ]);
+        Assert.True(await worker.RunOnceAsync(source.Chats, default));
+        int[] expected = includeOwn ? [2, 3, 4, 5] : [4, 5];
+        Assert.Equal(expected, source.Attempts.Select(a => a.Id));
+        Assert.Equal(5, store.ReadCheckpoint(-1)?.LastId);
+    }
+
+    [Fact]
+    public async Task SkipsOwnReactionCaptionsButMatchesOwnTextRepliesAndIncomingCaptions()
+    {
+        const string url = "https://t.me/News/42";
+        static Message Reaction(int id, string mime) => new()
+        {
+            id = id, flags = Message.Flags.out_, reply_to = new MessageReplyHeader { reply_to_msg_id = 1 },
+            media = new MessageMediaDocument { document = new Document { mime_type = mime } },
+            message = "тут", entities = [new MessageEntityTextUrl { length = 3, url = url }]
+        };
+
+        var source = new Source();
+        using var store = new Store(Database);
+        var worker = WorkerWithReplies(store, source);
+        await worker.RunOnceAsync(source.Chats, default);
+        var incoming = Reaction(5, "image/gif");
+        incoming.flags = 0;
+        source.Posts[-1].AddRange([
+            Reaction(2, "image/gif"), Reaction(3, "video/mp4"),
+            new Message { id = 4, flags = Message.Flags.out_, reply_to = new MessageReplyHeader { reply_to_msg_id = 1 }, message = url },
+            incoming
+        ]);
+        Assert.True(await worker.RunOnceAsync(source.Chats, default));
+        var reply = Assert.Single(source.Attempts);
+        Assert.Equal(5, reply.Id);
+        Assert.EndsWith("#4", reply.Caption);
+    }
+
     [Fact]
     public async Task ExactLinksUseTheSameReplyMediaAndSurviveRestartWithoutDownloadingAnything()
     {
@@ -404,11 +492,13 @@ public class WorkerTests : IDisposable
     }
 
     [Fact]
-    public void DownloadsOnlyIncomingPersistentStillImages()
+    public void DownloadsOnlyUnprotectedPersistentStillImages()
     {
         var photo = PhotoPost(1);
         Assert.True(TelegramClient.IsImage(photo));
         photo.flags = Message.Flags.out_;
+        Assert.True(TelegramClient.IsImage(photo));
+        photo.flags |= Message.Flags.noforwards;
         Assert.False(TelegramClient.IsImage(photo));
         photo.flags = 0;
         ((MessageMediaPhoto)photo.media).ttl_seconds = 30;

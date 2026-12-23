@@ -2,7 +2,7 @@ using TL;
 
 namespace Kuchma;
 
-internal sealed partial class TelegramClient : IHistory
+internal sealed partial class TelegramClient : ITelegram
 {
     public async Task<IReadOnlyList<MessageBase>> GetHistoryAsync(
         long chatId, int offsetId, int limit, CancellationToken ct)

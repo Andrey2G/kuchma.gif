@@ -7,8 +7,8 @@ var ct = stop.Token;
 try
 {
     var mode = args.FirstOrDefault() ?? "--login";
-    if (args.Length > 2 || mode is not ("--check" or "--login"))
-        throw new ArgumentException("Usage: Kuchma [--check|--login] [settings.json]");
+    if (args.Length > 2 || mode is not ("--check" or "--login" or "--once"))
+        throw new ArgumentException("Usage: Kuchma [--check|--login|--once] [settings.json]");
 
     var path = Path.GetFullPath(args.ElementAtOrDefault(1) ?? "appsettings.json");
     Directory.SetCurrentDirectory(Path.GetDirectoryName(path)!);
@@ -27,7 +27,10 @@ try
     await telegram.LoginAsync(ct);
     var chats = await telegram.ResolveAsync(settings.Telegram.Chats, ct);
     Console.WriteLine($"Resolved {chats.Count} Telegram chats.");
-    return 0;
+    if (mode == "--login") return 0;
+    using var store = new Store(settings.Storage.Database);
+    var worker = new Worker(settings, store, telegram);
+    return await worker.RunOnceAsync(chats, ct) ? 0 : 1;
 }
 catch (OperationCanceledException) when (ct.IsCancellationRequested)
 {

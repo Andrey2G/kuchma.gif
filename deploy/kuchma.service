@@ -1,0 +1,15 @@
+[Unit]
+Description=Kuchma Telegram image matching
+
+[Service]
+Type=exec
+EnvironmentFile=%h/.config/kuchma/service.env
+ExecStart=%h/.local/lib/kuchma/Kuchma --run ${KUCHMA_SETTINGS}
+Restart=on-failure
+RestartSec=30s
+TimeoutStopSec=45s
+UMask=0077
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target

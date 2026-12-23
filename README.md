@@ -14,6 +14,20 @@ dotnet run --project src/Kuchma -- --run
 
 Use `--once` instead of `--run` for a single poll. By default, the client downloads and indexes images without posting replies or calling Ollama.
 
+## Linux service
+
+After `--login`, stop any manual worker. Run the [installer](deploy/install-service.sh) from the repository root as the same user, with both Telegram variables still exported.
+
+```bash
+bash deploy/install-service.sh
+systemctl --user status kuchma
+journalctl --user -u kuchma -f
+```
+
+The [systemd user service](deploy/kuchma.service) starts immediately and at login. It reuses this checkout's settings and data and reads credentials from `~/.config/kuchma/service.env` (mode `600`). To start at boot and keep running after logout, run `sudo loginctl enable-linger "$USER"`.
+
+After editing `appsettings.json`, run `systemctl --user restart kuchma`. For code or credential updates, stop the service with `systemctl --user stop kuchma` and rerun the installer. To disable it, run `systemctl --user disable --now kuchma`.
+
 ## Polling and replies
 
 The client polls each chat every 30 seconds by default, resuming from the last saved message ID. To reply to matching posts with the GIF and similarity score, add `assets/kuchma.gif` and set `Reply.Enabled` to `true`.

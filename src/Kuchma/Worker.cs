@@ -4,8 +4,7 @@ namespace Kuchma;
 
 internal interface ITelegram : IHistory
 {
-    Task<int?> ReplyAsync(long chatId, int messageId, long randomId,
-        string animationPath, string caption, CancellationToken ct);
+    Task<int?> ReplyAsync(PendingReply post, string animationPath, string template, CancellationToken ct);
     Task DownloadAsync(Message message, Stream output, CancellationToken ct);
 }
 
@@ -34,15 +33,12 @@ internal sealed class Worker(Settings settings, Store store, ITelegram telegram)
         {
             foreach (long chatId in chats.Keys)
             {
-                foreach (var reply in store.PendingReplies(chatId))
+                foreach (var reply in store.PendingReplies(chatId, settings.Matching))
                 {
                     ct.ThrowIfCancellationRequested();
                     try
                     {
-                        string score = reply.Score.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
-                        string caption = settings.Reply.Template.Replace("{similarity}", score);
-                        var sentId = await telegram.ReplyAsync(chatId, reply.MessageId, reply.RandomId,
-                            settings.Reply.Animation, caption, ct);
+                        var sentId = await telegram.ReplyAsync(reply, settings.Reply.Animation, settings.Reply.Template, ct);
                         store.CompleteReply(reply, sentId);
                     }
                     catch (Exception error) when (!ct.IsCancellationRequested)

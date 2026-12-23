@@ -4,13 +4,14 @@ namespace Kuchma;
 
 internal sealed partial class TelegramClient
 {
-    public async Task<int?> ReplyAsync(long chatId, int messageId, long randomId,
-        string animationPath, string caption, CancellationToken ct)
+    public async Task<int?> ReplyAsync(PendingReply pending, string animationPath, string template, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         try
         {
-            var target = chats[chatId];
+            var target = chats[pending.ChatId];
+            var (caption, entities) = ReplyCaption(target, pending, template);
+            int messageId = pending.MessageId;
             if (target.IsChannel)
             {
                 var discussion = await AwaitTelegram(client.Messages_GetDiscussionMessage(target, messageId), ct);
@@ -32,8 +33,9 @@ internal sealed partial class TelegramClient
             var gif = new InputMediaUploadedDocument(file, "image/gif", new DocumentAttributeAnimated(),
                 new DocumentAttributeFilename { file_name = Path.GetFileName(animationPath) });
             ct.ThrowIfCancellationRequested();
-            var updates = await AwaitTelegram(client.Messages_SendMedia(target, gif, caption, randomId, reply), ct);
-            return SentMessageId(updates, randomId);
+            var updates = await AwaitTelegram(client.Messages_SendMedia(target, gif, caption, pending.RandomId, reply,
+                entities: entities), ct);
+            return SentMessageId(updates, pending.RandomId);
         }
         catch (RpcException ex) when (ex.Message == "RANDOM_ID_DUPLICATE")
         {
@@ -46,6 +48,21 @@ internal sealed partial class TelegramClient
         {
             return null;
         }
+    }
+
+    internal static (string Text, MessageEntity[]? Entities) ReplyCaption(ChatBase source, PendingReply post, string template)
+    {
+        var score = post.Score.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
+        var text = template.Replace("{similarity}", score);
+        // Basic groups have no Telegram message links.
+        if (source is not Channel channel)
+            return (text.Replace("{first_seen}", $"#{post.FirstSeenId}"), null);
+
+        string path = string.IsNullOrEmpty(channel.username) ? $"c/{channel.ID}" : channel.username;
+        string link = $"https://t.me/{path}/{post.FirstSeenId}";
+        text = text.Replace("{first_seen}", link);
+        int offset = text.IndexOf(link, StringComparison.Ordinal);
+        return (text, offset < 0 ? null : [new MessageEntityUrl { offset = offset, length = link.Length }]);
     }
 
     internal static InputReplyToMessage ForumReply(Message message)

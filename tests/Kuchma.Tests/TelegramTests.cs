@@ -5,6 +5,31 @@ namespace Kuchma.Tests;
 public class TelegramTests
 {
     [Theory]
+    [InlineData("sample", "https://t.me/sample/42")]
+    [InlineData(null, "https://t.me/c/123/42")]
+    public void CaptionLinksTheFirstPostInTheSourceChannel(string? username, string link)
+    {
+        var channel = new Channel { id = 123, username = username };
+        var post = new PendingReply(TelegramClient.MarkedId(channel), 91, 1234, 95.3125, 42);
+        var (text, entities) = TelegramClient.ReplyCaption(channel, post, "📷 {similarity}% — {first_seen}");
+        Assert.Equal($"📷 95.31% — {link}", text);
+        var url = Assert.IsType<MessageEntityUrl>(Assert.Single(entities!));
+        Assert.Equal(link, text.Substring(url.offset, url.length));
+    }
+
+    [Fact]
+    public void CaptionSupportsBasicGroupsAndTemplatesWithoutALink()
+    {
+        var post = new PendingReply(-123, 91, 1234, 100, 42);
+        var basic = TelegramClient.ReplyCaption(new Chat { id = 123 }, post, "{first_seen} {similarity}%");
+        Assert.Equal("#42 100%", basic.Text);
+        Assert.Null(basic.Entities);
+        var legacy = TelegramClient.ReplyCaption(new Channel { id = 123 }, post, "{similarity}%");
+        Assert.Equal("100%", legacy.Text);
+        Assert.Null(legacy.Entities);
+    }
+
+    [Theory]
     [InlineData(0, 1, 0)]
     [InlineData(0, 92, 92)]
     [InlineData(42, 92, 42)]

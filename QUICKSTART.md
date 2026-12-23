@@ -71,7 +71,8 @@ Set `Ollama.Enabled` to `true` to describe images and extract text in every chat
 **Custom replies.** The worker sends captioned GIFs. Native Telegram stickers and MP4 replies are unsupported.
 
 - Put your GIF in `assets/` and set `Reply.Animation` to its path, e.g. `assets/kuchma.gif`.
-- Keep `{similarity}` in `Reply.Template` for the score. Set `Reply.Enabled` to `true` when ready to post from your account.
+- Keep `{similarity}` in `Reply.Template` for the best score. Add `{first_seen}` to link to the earliest matching post Kuchma has indexed in that chat. Basic groups show a message number instead.
+- Set `Reply.Enabled` to `true` when ready to post from your account.
 
 ## 6. Start the worker
 

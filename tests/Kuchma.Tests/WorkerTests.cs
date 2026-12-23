@@ -19,10 +19,10 @@ public class WorkerTests : IDisposable
         public bool FailReply;
         public List<(long Chat, int Id, long Random, string Caption)> Attempts { get; } = [];
 
-        public Task<int?> ReplyAsync(long chatId, int messageId, long randomId,
-            string animationPath, string caption, CancellationToken ct)
+        public Task<int?> ReplyAsync(PendingReply post, string animationPath, string template, CancellationToken ct)
         {
-            Attempts.Add((chatId, messageId, randomId, caption));
+            var caption = TelegramClient.ReplyCaption(new Chat { id = -post.ChatId }, post, template);
+            Attempts.Add((post.ChatId, post.MessageId, post.RandomId, caption.Text));
             if (FailReply) throw new IOException();
             return Task.FromResult<int?>(42);
         }
@@ -69,6 +69,31 @@ public class WorkerTests : IDisposable
     }
 
     [Fact]
+    public void FirstSeenUsesTheEarliestQualifyingImageEvenWhenALaterCopyIsExact()
+    {
+        using var store = new Store(Database);
+        store.BeginChat(-1, "A", 0, false);
+        store.BeginChat(-2, "B", 0, false);
+        var post = new ImagePost(-1, 10, 1, 77, DateTime.UtcNow, "image.jpg");
+        var hash = new Fingerprint([1], new byte[32], 80);
+        var similar = new Fingerprint([2], new byte[32], 80);
+        similar.Pdq[0] = 255;
+        store.Record(post with { ChatId = -2, MessageId = 1 }, hash, null);
+        store.Record(post with { MessageId = 2 }, hash, null);
+        store.Record(post with { MessageId = 3, AlbumId = null }, similar with { Quality = 20 }, null);
+        var unrelated = new Fingerprint([3], Enumerable.Repeat(byte.MaxValue, 32).ToArray(), 80);
+        store.Record(post with { MessageId = 4, AlbumId = null }, unrelated, null);
+        store.Record(post with { MessageId = 5, AlbumId = null }, similar, null);
+        store.Record(post with { MessageId = 6, AlbumId = null }, hash, null);
+        var best = store.FindBest(post, hash, 50);
+        Assert.Equal(6, best?.MessageId);
+        store.Record(post, hash, best, allowReply: true);
+        var reply = Assert.Single(store.PendingReplies(-1, Options.Matching));
+        Assert.Equal(5, reply.FirstSeenId);
+        Assert.Equal(100, reply.Score);
+    }
+
+    [Fact]
     public async Task HistoryDryRunsAndAlbumsNeverCauseRepeatedReplies()
     {
         var source = new Source();
@@ -84,14 +109,15 @@ public class WorkerTests : IDisposable
             Assert.Empty(source.Attempts);
             source.Posts[-1].Add(PhotoPost(3));
             Assert.True(await new Worker(Options, store, source).RunOnceAsync(source.Chats, default));
-            Assert.Empty(store.PendingReplies(-1));
+            Assert.Empty(store.PendingReplies(-1, live.Matching));
             source.Posts[-1].AddRange([PhotoPost(4, 7), PhotoPost(5, 7)]);
             source.Posts[-2].Add(PhotoPost(4));
             source.FailReply = true;
             Assert.False(await new Worker(live, store, source).RunOnceAsync(source.Chats, default));
-            var pending = Assert.Single(store.PendingReplies(-1));
+            var pending = Assert.Single(store.PendingReplies(-1, live.Matching));
             Assert.Equal(4, pending.MessageId);
-            Assert.Empty(store.PendingReplies(-2));
+            Assert.Equal(1, pending.FirstSeenId);
+            Assert.Empty(store.PendingReplies(-2, live.Matching));
         }
         source.FailReply = false;
         using var reopened = new Store(Database);
@@ -100,8 +126,8 @@ public class WorkerTests : IDisposable
         Assert.True(await worker.RunOnceAsync(source.Chats, default));
         Assert.Equal(2, source.Attempts.Count);
         Assert.Equal(source.Attempts[0], source.Attempts[1]);
-        Assert.Equal((-1L, 4, source.Attempts[0].Random, "Баян! Збіг — 100%"), source.Attempts[0]);
-        Assert.Empty(reopened.PendingReplies(-1));
+        Assert.Equal((-1L, 4, source.Attempts[0].Random, "Баян! Збіг — 100%. Перша публікація — #1"), source.Attempts[0]);
+        Assert.Empty(reopened.PendingReplies(-1, live.Matching));
     }
 
     [Fact]

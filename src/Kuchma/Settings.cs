@@ -69,7 +69,7 @@ internal sealed record ReplySettings
 {
     public bool Enabled { get; init; }
     public string Animation { get; init; } = "assets/kuchma.gif";
-    public string Template { get; init; } = "Баян! Збіг — {similarity}%";
+    public string Template { get; init; } = "Баян! Збіг — {similarity}%. Перша публікація — {first_seen}";
 }
 
 internal sealed record OllamaSettings

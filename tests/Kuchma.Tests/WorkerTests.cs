@@ -163,7 +163,7 @@ public class WorkerTests : IDisposable
         Assert.True(await worker.RunOnceAsync(source.Chats, default));
         Assert.Equal(2, source.Attempts.Count);
         Assert.Equal(source.Attempts[0], source.Attempts[1]);
-        Assert.Equal((-1L, 4, source.Attempts[0].Random, "Баян! Збіг — 100%. Перша публікація — #3", gif),
+        Assert.Equal((-1L, 4, source.Attempts[0].Random, "Це ж було вже! Перше згадування — #3", gif),
             source.Attempts[0]);
         Assert.Empty(reopened.PendingReplies(-1, live.Matching));
     }
@@ -176,7 +176,7 @@ public class WorkerTests : IDisposable
         File.WriteAllBytes(gif, []);
         var options = Options with
         {
-            Reply = new() { Enabled = true, Animations = folder.FullName, LinkTemplate = "Вже було — {first_seen}" },
+            Reply = new() { Enabled = true, Animations = folder.FullName, ExactTemplate = "Вже було — {first_seen}" },
             Ollama = new() { Enabled = true }
         };
         var source = new Source { FailDownload = true, FailReply = true };

@@ -17,11 +17,13 @@ public class TelegramTests
         Assert.Equal(link, text.Substring(url.offset, url.length));
     }
 
-    [Fact]
-    public void LinkCaptionPointsToTheFirstPostWithoutAPercentage()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ExactCaptionPointsToTheFirstPostWithoutAPercentage(bool isLink)
     {
         var source = new Channel { id = 123, username = "sample" };
-        var post = new PendingReply(TelegramClient.MarkedId(source), 91, 1234, 100, 42, false, IsLink: true);
+        var post = new PendingReply(TelegramClient.MarkedId(source), 91, 1234, 100, 42, false, IsLink: isLink);
         var settings = new ReplySettings();
         var (text, entities) = TelegramClient.ReplyCaption(source, post, settings.TemplateFor(post));
         const string link = "https://t.me/sample/42";
@@ -30,8 +32,19 @@ public class TelegramTests
         Assert.Equal(link, entity.url);
         Assert.Equal("тут", text.Substring(entity.offset, entity.length));
 
-        var linkOnly = settings with { LinkTemplate = "{first_seen}" };
+        var linkOnly = settings with { ExactTemplate = "{first_seen}" };
         Assert.Equal(link, TelegramClient.ReplyCaption(source, post, linkOnly.TemplateFor(post)).Text);
+    }
+
+    [Fact]
+    public void TemplateSelectionUsesTheUnroundedScoreAndAllowsAnExplicitPercentage()
+    {
+        var settings = new ReplySettings { Template = "Partial {similarity}%", ExactTemplate = "Exact {similarity}%" };
+        var post = new PendingReply(-123, 91, 1234, 99.999, 42, true);
+        Assert.Equal(settings.Template, settings.TemplateFor(post));
+        var exact = post with { Score = 100 };
+        var caption = TelegramClient.ReplyCaption(new Chat { id = 123 }, exact, settings.TemplateFor(exact));
+        Assert.Equal("Exact 100%", caption.Text);
     }
 
     [Fact]

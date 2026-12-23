@@ -35,6 +35,25 @@ public class SettingsTests
     }
 
     [Theory]
+    [InlineData("""{"LinkTemplate":"Old {similarity}%"}""", "Old {similarity}%")]
+    [InlineData("""{"LinkTemplate":"Old","ExactTemplate":"New"}""", "New")]
+    [InlineData("""{"ExactTemplate":"New","LinkTemplate":"Old"}""", "New")]
+    public void ExactTemplateTakesPrecedenceOverLegacySettings(string replyJson, string expected)
+    {
+        var file = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllText(file, $$"""{"Telegram":{"Chats":[-123]},"Reply":{{replyJson}}}""");
+            var settings = Settings.Read(file);
+            Assert.Equal(expected, settings.Reply.ExactTemplate);
+        }
+        finally
+        {
+            File.Delete(file);
+        }
+    }
+
+    [Theory]
     [InlineData("")]
     [InlineData("   ")]
     public void RejectsBlankDeviceModel(string model) =>

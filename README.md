@@ -1,6 +1,6 @@
 # kuchma.gif
 
-A Linux client that uses your Telegram account to spot repeated images and links within each group or channel. It can reply with a GIF or video and a link to the first matching post. Image replies also show a similarity score. Optional Ollama image descriptions run independently of matching.
+A Linux client that uses your Telegram account to spot repeated images and links within each group or channel. It can reply with a GIF or video and a link to the first matching post. By default, only partial image matches show a similarity score. Optional Ollama image descriptions run independently of matching.
 
 ## How it works
 

@@ -2,12 +2,12 @@ namespace Kuchma;
 
 internal sealed partial class Store
 {
-    public List<AnalysisItem> PendingAnalysis(OllamaSettings settings, string root)
+    public List<AnalysisItem> PendingAnalysis(Settings settings)
     {
         var pending = new List<AnalysisItem>();
-        if (!settings.Enabled) return pending;
+        if (!settings.Ollama.Enabled) return pending;
 
-        foreach (var chat in settings.AllowedChatIds.Distinct())
+        foreach (var chat in settings.Telegram.Chats)
         {
             // Reuse completed text within this chat only, including after the original file expired.
             using var reuse = Command("""
@@ -33,7 +33,7 @@ internal sealed partial class Store
             var queued = new HashSet<string>();
             while (rows.Read())
             {
-                var path = ImagePath(root, chat, rows.GetInt32(3), rows.GetString(1));
+                var path = ImagePath(settings.Storage.Images, chat, rows.GetInt32(3), rows.GetString(1));
                 var sha = (byte[])rows[2];
                 if (File.Exists(path) && queued.Add(Convert.ToHexString(sha)))
                     pending.Add(new(rows.GetInt64(0), chat, path, sha));

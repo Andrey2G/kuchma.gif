@@ -76,7 +76,7 @@ internal sealed class KuchmaService(Settings settings, string mode, IHostApplica
         try
         {
             using var db = new Store(settings.Storage.Database);
-            var batch = db.PendingAnalysis(settings.Ollama, settings.Storage.Images);
+            var batch = db.PendingAnalysis(settings);
             await client.ProcessBatchAsync(batch, db.CompleteAnalysis, ct);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }

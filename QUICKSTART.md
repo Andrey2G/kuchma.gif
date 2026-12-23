@@ -53,7 +53,7 @@ ollama pull qwen3-vl:2b-instruct
 ```
 
 - Set `Ollama.Endpoint` to the server's base URL, e.g. `http://localhost:11434` without `/api`.
-- Set `Ollama.AllowedChatIds` to a subset of `Telegram.Chats`, e.g. `[-1001234567890]`. Set `Ollama.Enabled` to `true` only if those chats are eligible under [Telegram's terms](https://telegram.org/tos/content-licensing).
+- Set `Ollama.Enabled` to `true` to describe images and extract text in every chat listed in `Telegram.Chats`. Check [Telegram's terms](https://telegram.org/tos/content-licensing) before enabling it.
 
 **Custom replies.** The worker sends captioned GIFs. Native Telegram stickers and MP4 replies are unsupported.
 

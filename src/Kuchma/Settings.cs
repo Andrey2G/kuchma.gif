@@ -42,9 +42,6 @@ internal sealed record Settings
             throw new InvalidDataException("Check storage paths and retention.");
         if (Reply.Enabled && (!Reply.Template.Contains("{similarity}") || !File.Exists(Reply.Animation)))
             throw new InvalidDataException("Replies need an existing animation and {similarity} in the template.");
-        if (Ollama.AllowedChatIds.Except(Telegram.Chats).Any()
-            || (Ollama.Enabled && Ollama.AllowedChatIds.Length == 0))
-            throw new InvalidDataException("Enabled analysis requires an explicit subset of Telegram.Chats.");
         if (!Uri.TryCreate(Ollama.Endpoint, UriKind.Absolute, out var endpoint)
             || endpoint.Scheme is not ("http" or "https") || string.IsNullOrWhiteSpace(Ollama.Model)
             || Ollama.MaxTokens <= 0 || Ollama.ContextLength <= Ollama.MaxTokens
@@ -78,7 +75,6 @@ internal sealed record ReplySettings
 internal sealed record OllamaSettings
 {
     public bool Enabled { get; init; }
-    public long[] AllowedChatIds { get; init; } = [];
     public string Endpoint { get; init; } = "http://localhost:11434";
     public string Model { get; init; } = "qwen3-vl:2b-instruct";
     public int ContextLength { get; init; } = 4096;

@@ -56,10 +56,6 @@ public class SettingsTests
     }
 
     [Fact]
-    public void AnalysisIsExplicitlyAllowedPerChat()
-    {
-        foreach (var ids in new long[][] { [], [-999] })
-            Assert.Throws<InvalidDataException>(() =>
-                (Valid with { Ollama = new() { Enabled = true, AllowedChatIds = ids } }).Validate());
-    }
+    public void EnablingOllamaRequiresOnlyTelegramChats() =>
+        (Valid with { Ollama = new() { Enabled = true } }).Validate();
 }

@@ -124,9 +124,9 @@ public class WorkerTests : IDisposable
     }
 
     [Fact]
-    public async Task CaptionsAreReusedForIdenticalBytesOnlyWithinAllowedChat()
+    public async Task AllConfiguredChatsUseOllamaAndReuseCaptionsOnlyWithinTheSameChat()
     {
-        var options = Options with { Ollama = new() { Enabled = true, AllowedChatIds = [-1, -2] } };
+        var options = Options with { Ollama = new() { Enabled = true } };
         using var store = new Store(Database);
         var source = new Source();
         var worker = new Worker(options, store, source);
@@ -134,21 +134,22 @@ public class WorkerTests : IDisposable
         source.Posts[-1].AddRange([PhotoPost(1), PhotoPost(2)]);
         source.Posts[-2].Add(PhotoPost(1));
         await worker.RunOnceAsync(source.Chats, default);
-        var firstChat = options.Ollama with { AllowedChatIds = [-1] };
-        Assert.Empty(store.PendingAnalysis(new(), folder.FullName));
-        var one = Assert.Single(store.PendingAnalysis(firstChat, folder.FullName));
+        Assert.Empty(store.PendingAnalysis(Options));
+        Assert.Equal([-1L, -2L], store.PendingAnalysis(options).Select(item => item.ChatId));
+        var firstChat = options with { Telegram = options.Telegram with { Chats = [-1] } };
+        var one = Assert.Single(store.PendingAnalysis(firstChat));
         Assert.Equal(-1, one.ChatId);
         store.CompleteAnalysis(one, new("A blue square", ""));
         source.Posts[-1].Add(PhotoPost(3));
         await worker.RunOnceAsync(source.Chats, default);
-        Assert.Empty(store.PendingAnalysis(firstChat, folder.FullName));
-        Assert.Equal(-2, Assert.Single(store.PendingAnalysis(options.Ollama, folder.FullName)).ChatId);
+        Assert.Empty(store.PendingAnalysis(firstChat));
+        Assert.Equal(-2, Assert.Single(store.PendingAnalysis(options)).ChatId);
         var different = new ImagePost(-1, 4, 77, null, DateTime.UtcNow, "-1/4.jpg");
         var sameVisual = ImageMatcher.Compute(one.Path) with { Sha256 = [2] };
         store.Record(different, sameVisual, null, analyze: true);
-        Assert.Empty(store.PendingAnalysis(firstChat, folder.FullName));
+        Assert.Empty(store.PendingAnalysis(firstChat));
         File.Copy(one.Path, Path.Combine(folder.FullName, "-1", "4.jpg"));
-        Assert.Single(store.PendingAnalysis(firstChat, folder.FullName));
+        Assert.Single(store.PendingAnalysis(firstChat));
     }
 
     [Fact]
@@ -160,10 +161,11 @@ public class WorkerTests : IDisposable
         await worker.RunOnceAsync(source.Chats, default);
         source.Posts[-1].Add(PhotoPost(1));
         await worker.RunOnceAsync(source.Chats, default);
-        var enabled = Options with { Ollama = new() { Enabled = true, AllowedChatIds = [-1] } };
+        var enabled = Options with { Ollama = new() { Enabled = true } };
+        Assert.Empty(store.PendingAnalysis(enabled));
         source.Posts[-1].Add(PhotoPost(2));
         await new Worker(enabled, store, source).RunOnceAsync(source.Chats, default);
-        var pending = Assert.Single(store.PendingAnalysis(enabled.Ollama, folder.FullName));
+        var pending = Assert.Single(store.PendingAnalysis(enabled));
         var first = Path.Combine(folder.FullName, "-1", "1.jpg");
         store.RemoveExpired(Options.Storage, DateTime.UtcNow);
         Assert.True(File.Exists(first));

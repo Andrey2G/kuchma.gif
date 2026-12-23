@@ -14,7 +14,6 @@ public sealed class OllamaClientTests : IDisposable
     private readonly OllamaSettings settings = new()
     {
         Enabled = true,
-        AllowedChatIds = [-100],
         Endpoint = "http://localhost:11434/",
         ContextLength = 2048,
         MaxTokens = 100,
@@ -41,11 +40,10 @@ public sealed class OllamaClientTests : IDisposable
     private AnalysisItem Item(int id) => new(id, -100, file, BitConverter.GetBytes(id));
 
     [Fact]
-    public async Task DisabledEmptyAndDisallowedBatchesMakeNoRequests()
+    public async Task DisabledOrEmptyBatchesMakeNoRequests()
     {
         var client = new OllamaClient(http, settings);
         await client.ProcessBatchAsync([], (_, _) => Assert.Fail(), default);
-        await client.ProcessBatchAsync([Item(1) with { ChatId = -200 }], (_, _) => Assert.Fail(), default);
         var disabled = new OllamaClient(http, settings with { Enabled = false });
         await disabled.ProcessBatchAsync([Item(1)], (_, _) => Assert.Fail(), default);
         Assert.Empty(server.Requests);
@@ -124,14 +122,14 @@ public sealed class OllamaClientTests : IDisposable
     }
 
     [Fact]
-    public async Task SharedModelCanExpireNaturallyAndSkippedChatsStayPrivate()
+    public async Task SharedModelProcessesBothChatsAndExpiresNaturally()
     {
         var client = new OllamaClient(http, settings with { UnloadAfterProcessing = false });
         var saved = new List<long>();
         await client.ProcessBatchAsync([Item(1) with { ChatId = -200 }, Item(2)],
-            (item, _) => saved.Add(item.Id), default);
-        Assert.Equal(2, Assert.Single(saved));
-        Assert.Equal(2, server.Requests.Count);
+            (item, _) => saved.Add(item.ChatId), default);
+        Assert.Equal([-200L, -100L], saved);
+        Assert.Equal(3, server.Requests.Count);
         Assert.Equal("/api/chat", server.Requests[^1].Path);
     }
 

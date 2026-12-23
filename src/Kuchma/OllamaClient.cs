@@ -17,15 +17,13 @@ internal sealed class OllamaClient(HttpClient http, OllamaSettings settings)
     public async Task ProcessBatchAsync(IReadOnlyList<AnalysisItem> items,
         Action<AnalysisItem, ImageDescription> save, CancellationToken cancellationToken)
     {
-        if (!settings.Enabled) return;
-        var batch = items.Where(item => settings.AllowedChatIds.Contains(item.ChatId)).ToArray();
-        if (batch.Length == 0) return;
+        if (!settings.Enabled || items.Count == 0) return;
 
         cancellationToken.ThrowIfCancellationRequested();
         try
         {
             if (!await SetModelAsync(unload: false, cancellationToken)) return;
-            foreach (var item in batch)
+            foreach (var item in items)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 ImageDescription description;

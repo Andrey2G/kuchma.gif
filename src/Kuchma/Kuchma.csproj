@@ -8,6 +8,9 @@
   <ItemGroup>
     <PackageReference Include="WTelegramClient" Version="4.4.13" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.15" />
+    <PackageReference Include="PdqHash" Version="1.1.0" />
+    <PackageReference Include="SkiaSharp" Version="4.159.0" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="4.159.0" />
     <InternalsVisibleTo Include="Kuchma.Tests" />
   </ItemGroup>
 </Project>

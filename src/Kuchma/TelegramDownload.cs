@@ -13,7 +13,7 @@ internal sealed partial class TelegramClient
         {
             MessageMediaPhoto { photo: Photo, ttl_seconds: 0 } => true,
             MessageMediaDocument { document: Document doc, ttl_seconds: 0 } =>
-                doc.mime_type?.ToLowerInvariant() is "image/jpeg" or "image/png" or "image/webp" or "image/bmp"
+                doc.size <= 64 * 1024 * 1024 && doc.mime_type?.ToLowerInvariant() is "image/jpeg" or "image/png" or "image/webp" or "image/bmp"
                 && doc.attributes?.Any(a => a is DocumentAttributeAnimated or DocumentAttributeSticker
                     or DocumentAttributeCustomEmoji or DocumentAttributeVideo) != true,
             _ => false

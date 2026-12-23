@@ -55,10 +55,25 @@ internal sealed class Worker(Settings settings, Store store, ITelegram telegram)
                 await telegram.DownloadAsync(message, output, ct);
 
             ct.ThrowIfCancellationRequested();
+            Fingerprint hash;
+            try
+            {
+                hash = ImageMatcher.Compute(temp);
+            }
+            catch (InvalidDataException)
+            {
+                Console.Error.WriteLine($"Skipping invalid or unsupported image {chatId}/{message.id}.");
+                store.Advance(chatId, message.id);
+                return;
+            }
             File.Move(temp, path, overwrite: true);
             var image = new ImagePost(chatId, message.id, mediaId, message.grouped_id == 0 ? null : message.grouped_id,
                 message.date, relative);
-            store.Record(image);
+            var best = store.FindBest(image, hash, settings.Matching.MinimumQuality);
+            var match = best?.Score >= settings.Matching.SimilarityThreshold ? best : null;
+            Console.WriteLine($"{chatId}/{message.id} quality={hash.Quality} earlier={best?.MessageId} " +
+                $"distance={best?.Distance} similarity={best?.Score:F2} match={match != null} history={history}");
+            store.Record(image, hash, match);
         }
         finally
         {

@@ -1,18 +1,55 @@
 namespace Kuchma;
 
-internal sealed record ImagePost(long ChatId, int MessageId, long MediaId, long? AlbumId, DateTime PostedAt, string RelativePath);
+internal sealed record ImagePost(long ChatId, int MessageId, long MediaId, long? AlbumId,
+    DateTime PostedAt, string RelativePath);
+internal sealed record Match(long Id, int MessageId, int Distance, bool Exact)
+{
+    public double Score => ImageMatcher.Similarity(Distance);
+}
 
 internal sealed partial class Store
 {
-    public void Record(ImagePost image)
+    public Match? FindBest(ImagePost image, Fingerprint hash, int minimumQuality)
+    {
+        const string earlier = """
+            FROM images WHERE chat_id=$chat AND message_id < $message
+            AND ($album IS NULL OR album_id IS NOT $album)
+            """;
+        using var exact = Command("SELECT id, message_id " + earlier + " AND sha256=$sha ORDER BY message_id LIMIT 1",
+            ("$chat", image.ChatId), ("$message", image.MessageId), ("$album", image.AlbumId), ("$sha", hash.Sha256));
+        using (var hit = exact.ExecuteReader())
+        {
+            if (hit.Read()) return new Match(hit.GetInt64(0), hit.GetInt32(1), 0, true);
+        }
+        if (hash.Quality < minimumQuality) return null;
+
+        using var candidates = Command("SELECT id, message_id, pdq_hash " + earlier +
+            " AND pdq_quality >= $quality ORDER BY message_id", ("$chat", image.ChatId),
+            ("$message", image.MessageId), ("$album", image.AlbumId), ("$quality", minimumQuality));
+        using var rows = candidates.ExecuteReader();
+        Match? best = null;
+        while (rows.Read())
+        {
+            int distance = ImageMatcher.Distance(hash.Pdq, (byte[])rows[2]);
+            if (best is null || distance < best.Distance)
+                best = new Match(rows.GetInt64(0), rows.GetInt32(1), distance, false);
+            if (distance == 0) break;
+        }
+        return best;
+    }
+
+    public void Record(ImagePost image, Fingerprint hash, Match? match)
     {
         using var transaction = connection.BeginTransaction();
         using var insert = Command("""
-            INSERT INTO images (chat_id, message_id, media_id, album_id, posted_at, file_path)
-            VALUES ($chat, $message, $media, $album, $posted, $path)
+            INSERT INTO images (chat_id, message_id, media_id, album_id, posted_at, file_path,
+                sha256, pdq_hash, pdq_quality, matched_image_id, similarity)
+            VALUES ($chat, $message, $media, $album, $posted, $path, $sha, $pdq, $quality, $match, $score)
             ON CONFLICT(chat_id, message_id) DO NOTHING
             """, ("$chat", image.ChatId), ("$message", image.MessageId), ("$media", image.MediaId),
-            ("$album", image.AlbumId), ("$posted", image.PostedAt), ("$path", image.RelativePath));
+            ("$album", image.AlbumId), ("$posted", image.PostedAt), ("$path", image.RelativePath),
+            ("$sha", hash.Sha256), ("$pdq", hash.Pdq), ("$quality", hash.Quality),
+            ("$match", match?.Id), ("$score", match?.Score));
         insert.Transaction = transaction;
         insert.ExecuteNonQuery();
         Advance(image.ChatId, image.MessageId, transaction);

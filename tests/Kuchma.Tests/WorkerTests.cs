@@ -25,9 +25,37 @@ public class WorkerTests : IDisposable
 
         public async Task DownloadAsync(Message message, Stream output, CancellationToken ct)
         {
-            await output.WriteAsync(new byte[] { 1, 2 }, ct);
+            using var bitmap = new SkiaSharp.SKBitmap(128, 128);
+            bitmap.Erase(SkiaSharp.SKColors.Blue);
+            using var image = bitmap.Encode(SkiaSharp.SKEncodedImageFormat.Jpeg, 90);
+            await output.WriteAsync(image.ToArray(), ct);
             if (FailDownload) throw new IOException();
         }
+    }
+
+    [Fact]
+    public void MatchingIsLimitedToEarlierImagesOutsideTheAlbumInTheSameChat()
+    {
+        using var store = new Store(Database);
+        store.BeginChat(-1, "A", 0, false);
+        var first = new ImagePost(-1, 1, 5, 7, DateTime.UtcNow, "one");
+        var hash = new Fingerprint(new byte[32], new byte[32], 70);
+        store.Record(first, hash, null);
+        var next = first with { MessageId = 2, AlbumId = null };
+        Assert.Null(store.FindBest(next with { ChatId = -2 }, hash, 50));
+        Assert.Null(store.FindBest(next with { AlbumId = 7 }, hash, 50));
+        Assert.Null(store.FindBest(first with { AlbumId = null }, hash, 50));
+        Assert.True(store.FindBest(next, hash with { Quality = 0 }, 50)?.Exact);
+        var changed = new Fingerprint([1], new byte[32], 75);
+        changed.Pdq[0] = 255;
+        changed.Pdq[1] = 15;
+        Assert.Equal(95.3125, store.FindBest(next, changed, 50)?.Score);
+        Assert.Null(store.FindBest(next, changed with { Quality = 49 }, 50));
+        Assert.Null(store.FindBest(next, changed, 71));
+        store.Record(next, changed, null);
+        changed.Pdq[1] = 255;
+        var third = next with { MessageId = 3 };
+        Assert.Equal(2, store.FindBest(third, changed with { Sha256 = [2] }, 50)?.MessageId);
     }
 
     private static Message PhotoPost(int id, long album = 0) => new()

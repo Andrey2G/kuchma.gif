@@ -75,7 +75,7 @@ internal sealed class KuchmaService(Settings settings, string mode, IHostApplica
         {
             using var db = new Store(settings.Storage.Database);
             var batch = db.PendingAnalysis(settings);
-            await client.ProcessBatchAsync(batch, db.CompleteAnalysis, ct);
+            await client.ProcessBatchAsync(batch, db.CompleteAnalysis, db.FailAnalysis, ct);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
         catch (Exception error)

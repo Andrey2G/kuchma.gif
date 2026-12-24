@@ -13,6 +13,32 @@ The [example settings](../appsettings.example.json) send application logs to `lo
 | Exact matches still show a percentage | Remove `{similarity}%` from `Reply.ExactTemplate`. If only the old `Reply.LinkTemplate` is set, Kuchma uses it for all exact matches. |
 | A match appears in the log but no reply is sent | Dry-run matches stay silent after enabling replies. For new matches, check `Reply.Enabled`, posting permissions and [reply assets](QUICKSTART.md#replies). Channel posts need comments enabled. `Reply suppressed by cooldown` means this sender already received a warning for that link or image. |
 | Ollama stays idle | [Check the endpoint and model](QUICKSTART.md#image-descriptions-with-ollama). Test with a new photo after enabling analysis. Identical files in the same chat reuse saved descriptions. |
+| `Ollama analysis failed` | Check the failure stage and [requeue the image](#retry-failed-ollama-images) after correcting the problem. |
+
+## Retry failed Ollama images
+
+`image=4` identifies a SQLite image row. A `pending` image retries automatically on a later poll. With `Ollama.MaxRetries` set to `3`, a fourth failure marks it `failed`. Restarting preserves the count. A model load failure or worker shutdown does not consume a retry.
+
+| Log field | Meaning |
+| --- | --- |
+| `stage=response-json` | Kuchma could not read the Ollama API response or find the message content. |
+| `stage=model-json` | The model’s answer could not be parsed as the expected JSON. `jsonLine` and `jsonByte` locate the error. |
+| `doneReason=length` | Generation hit a limit. Compare `tokens` with `maxTokens`. If the answer was cut short, increase `Ollama.MaxTokens` while keeping it below `ContextLength`, then restart. |
+| `stage=validation` | The JSON was readable but a required field was missing or invalid. Check `issue`. |
+
+To requeue just image 4, run this from the repository root.
+
+```bash
+dotnet run --project src/Kuchma -- --retry-failed 4
+```
+
+To requeue **all failed images** in the configured chats, omit the ID.
+
+```bash
+dotnet run --project src/Kuchma -- --retry-failed
+```
+
+The command resets the selected failures in SQLite. It leaves Telegram replies and checkpoints alone. The worker processes the images on its next poll with Ollama enabled. Retry before `Storage.RetentionDays` expires. If the file is gone, the command reports it under `missingFiles` and leaves the row failed.
 
 ## Offline checks
 

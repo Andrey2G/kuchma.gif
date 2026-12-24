@@ -39,13 +39,16 @@ public sealed class OllamaClientTests : IDisposable
 
     private AnalysisItem Item(int id) => new(id, -100, file, BitConverter.GetBytes(id));
 
+    private static void UnexpectedFailure(AnalysisItem item, string details, int _) =>
+        Assert.Fail($"Unexpected failure for image {item.Id}. {details}");
+
     [Fact]
     public async Task DisabledOrEmptyBatchesMakeNoRequests()
     {
         var client = new OllamaClient(http, settings);
-        await client.ProcessBatchAsync([], (_, _) => Assert.Fail(), default);
+        await client.ProcessBatchAsync([], (_, _) => Assert.Fail(), UnexpectedFailure, default);
         var disabled = new OllamaClient(http, settings with { Enabled = false });
-        await disabled.ProcessBatchAsync([Item(1)], (_, _) => Assert.Fail(), default);
+        await disabled.ProcessBatchAsync([Item(1)], (_, _) => Assert.Fail(), UnexpectedFailure, default);
         Assert.Empty(server.Requests);
     }
 
@@ -62,7 +65,7 @@ public sealed class OllamaClientTests : IDisposable
             Assert.Equal("A blue rectangle.", description.Description);
             Assert.Equal("Київ", description.ExtractedText);
             saved.Add(item.Id);
-        }, default);
+        }, UnexpectedFailure, default);
 
         Assert.Equal(batch.Select(x => x.Id), saved);
         Assert.Equal(count + 2, server.Requests.Count);
@@ -87,19 +90,43 @@ public sealed class OllamaClientTests : IDisposable
     }
 
     [Fact]
-    public async Task InvalidOutputLeavesThatItemPendingAndContinues()
+    public async Task ReportsEachFailureOnceWithSafeDiagnosticsAndContinues()
     {
         server.Respond = n => n switch
         {
-            2 => FakeServer.Chat("not JSON"),
-            3 => FakeServer.Chat("""{"description":"Missing text field"}"""),
+            2 => new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = JsonContent.Create(new
+                {
+                    message = new { content = "{\"description\":\"SECRET" },
+                    done_reason = "length", eval_count = 100
+                })
+            },
+            3 => FakeServer.Chat("""{"description":"SECRET"}"""),
             4 => new HttpResponseMessage(HttpStatusCode.InternalServerError),
+            5 => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("SECRET") },
             _ => FakeServer.Success()
         };
         var saved = new List<long>();
-        await new OllamaClient(http, settings).ProcessBatchAsync(
-            [Item(1), Item(2), Item(3), Item(4)], (item, _) => saved.Add(item.Id), default);
-        Assert.Equal(4, Assert.Single(saved));
+        var failures = new Dictionary<long, string>();
+        var client = new OllamaClient(http, settings with { MaxRetries = 2 });
+        await client.ProcessBatchAsync([Item(1), Item(2), Item(3), Item(4), Item(5)],
+            (item, _) => saved.Add(item.Id), (item, details, maxRetries) =>
+            {
+                Assert.Equal(2, maxRetries);
+                Assert.DoesNotContain("SECRET", details);
+                failures.Add(item.Id, details);
+            }, default);
+
+        Assert.Equal(5, Assert.Single(saved));
+        Assert.Contains("stage=model-json", failures[1]);
+        Assert.Contains("doneReason=length", failures[1]);
+        Assert.Contains("tokens=100", failures[1]);
+        Assert.Contains("maxTokens=100", failures[1]);
+        Assert.Contains("stage=validation", failures[2]);
+        Assert.Contains("500", failures[3]);
+        Assert.Contains("stage=response-json", failures[4]);
+        Assert.Equal(7, server.Requests.Count);
         AssertUnloaded();
     }
 
@@ -107,7 +134,7 @@ public sealed class OllamaClientTests : IDisposable
     public async Task FailedPreloadSkipsChat()
     {
         server.Respond = _ => throw new HttpRequestException();
-        await new OllamaClient(http, settings).ProcessBatchAsync([Item(1)], (_, _) => Assert.Fail(), default);
+        await new OllamaClient(http, settings).ProcessBatchAsync([Item(1)], (_, _) => Assert.Fail(), UnexpectedFailure, default);
         Assert.NotEmpty(server.Requests);
         Assert.All(server.Requests, request => Assert.Equal("/api/generate", request.Path));
     }
@@ -117,7 +144,17 @@ public sealed class OllamaClientTests : IDisposable
     {
         await Assert.ThrowsAsync<IOException>(() =>
             new OllamaClient(http, settings).ProcessBatchAsync(
-                [Item(1)], (_, _) => throw new IOException(), default));
+                [Item(1)], (_, _) => throw new IOException(), UnexpectedFailure, default));
+        AssertUnloaded();
+    }
+
+    [Fact]
+    public async Task FailureRecordingErrorStillUnloadsAndPropagates()
+    {
+        server.Respond = n => n == 2 ? FakeServer.Chat("broken") : FakeServer.Success();
+        await Assert.ThrowsAsync<IOException>(() =>
+            new OllamaClient(http, settings).ProcessBatchAsync(
+                [Item(1)], (_, _) => Assert.Fail(), (_, _, _) => throw new IOException(), default));
         AssertUnloaded();
     }
 
@@ -127,7 +164,7 @@ public sealed class OllamaClientTests : IDisposable
         var client = new OllamaClient(http, settings with { UnloadAfterProcessing = false });
         var saved = new List<long>();
         await client.ProcessBatchAsync([Item(1) with { ChatId = -200 }, Item(2)],
-            (item, _) => saved.Add(item.ChatId), default);
+            (item, _) => saved.Add(item.ChatId), UnexpectedFailure, default);
         Assert.Equal([-200L, -100L], saved);
         Assert.Equal(3, server.Requests.Count);
         Assert.Equal("/api/chat", server.Requests[^1].Path);
@@ -143,7 +180,7 @@ public sealed class OllamaClientTests : IDisposable
             return FakeServer.Success();
         };
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
-            new OllamaClient(http, settings).ProcessBatchAsync([Item(1), Item(2)], (_, _) => { }, stop.Token));
+            new OllamaClient(http, settings).ProcessBatchAsync([Item(1), Item(2)], (_, _) => { }, UnexpectedFailure, stop.Token));
         Assert.Equal(3, server.Requests.Count);
         AssertUnloaded();
     }

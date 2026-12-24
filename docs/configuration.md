@@ -74,6 +74,7 @@ Kuchma validates these settings even when analysis is off. Matching works indepe
 | `ContextLength` | `4096` | Context window in tokens. Must be greater than `MaxTokens`. |
 | `Temperature` | `0` | Controls how much the wording varies. Use `0` for more consistent descriptions. Negative values are invalid. |
 | `MaxTokens` | `256` | Maximum tokens for the description and extracted text combined. Must be positive. |
+| `MaxRetries` | `3` | Retries after the first failed image analysis, one per later poll. The default allows four attempts in total. Set to `0` for one attempt. [Retry failed images manually](troubleshooting.md#retry-failed-ollama-images). |
 | `MaxImageDimension` | `1024` | Longest side in pixels of the copy sent to Ollama, from `1` to `8192`. The downloaded file stays unchanged. |
 | `KeepAlive` | `5m` | How long Ollama keeps an idle model loaded. Use `1`–`99999` followed by `s`, `m` or `h`, such as `30s`. |
 | `UnloadAfterProcessing` | `true` | Request immediate unloading after each batch to free memory. Set to `false` to let `KeepAlive` control unloading. |
@@ -88,7 +89,7 @@ Kuchma validates these settings even when analysis is off. Matching works indepe
 
 ## Logging
 
-The example sets `Logging.Console` to `false`, so `--login`, `--once` and `--run` log to the file only. Sign-in prompts and output from `--list-chats`, `--check` and `--verify` still appear in the terminal.
+The example sets `Logging.Console` to `false`, so `--login`, `--once` and `--run` log to the file only. Sign-in prompts and output from `--list-chats`, `--retry-failed`, `--check` and `--verify` still appear in the terminal.
 
 | Setting | Default | What it controls |
 | --- | --- | --- |

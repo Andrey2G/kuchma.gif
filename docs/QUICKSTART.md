@@ -97,7 +97,7 @@ From the machine or container running Kuchma, [list the installed models](https:
 curl -fsS http://localhost:11434/api/tags
 ```
 
-Set `Ollama.Enabled` to `true`. After starting the worker, send a fresh photo and look for `Ollama batch ended saved=1 pending=0` if it was the only pending image. Images saved during the dry run stay skipped.
+Set `Ollama.Enabled` to `true`. After starting the worker, send a fresh photo and look for `Ollama batch ended saved=1 pending=0 failed=0` if it was the only pending image. Images saved during the dry run stay skipped. See [retrying failed images](troubleshooting.md#retry-failed-ollama-images) if analysis fails.
 
 ## 6. Start the worker
 

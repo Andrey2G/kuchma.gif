@@ -40,6 +40,8 @@ internal sealed record Settings
             || string.IsNullOrWhiteSpace(Storage.Images))
             throw new InvalidDataException("Check storage paths and retention.");
         if (Reply.Enabled) Reply.Validate();
+        if (Ollama.MaxRetries < 0)
+            throw new InvalidDataException("Ollama.MaxRetries cannot be negative.");
         if (!Uri.TryCreate(Ollama.Endpoint, UriKind.Absolute, out var endpoint)
             || endpoint.Scheme is not ("http" or "https") || string.IsNullOrWhiteSpace(Ollama.Model)
             || Ollama.MaxTokens <= 0 || Ollama.ContextLength <= Ollama.MaxTokens
@@ -79,6 +81,7 @@ internal sealed record OllamaSettings
     public int ContextLength { get; init; } = 4096;
     public double Temperature { get; init; } = 0;
     public int MaxTokens { get; init; } = 256;
+    public int MaxRetries { get; init; } = 3;
     public int MaxImageDimension { get; init; } = 1024;
     public string KeepAlive { get; init; } = "5m";
     public bool UnloadAfterProcessing { get; init; } = true;

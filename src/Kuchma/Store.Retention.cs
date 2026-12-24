@@ -39,9 +39,16 @@ internal sealed partial class Store
         {
             try
             {
+                // A concurrent --retry-failed may have requeued the image since the scan.
+                using var transaction = connection.BeginTransaction();
+                using var update = Command("""
+                    UPDATE images SET file_path=NULL WHERE id=$id AND file_path IS NOT NULL
+                        AND analysis_status <> 'pending' AND reply_status <> 'pending'
+                    """, ("$id", item.Id));
+                update.Transaction = transaction;
+                if (update.ExecuteNonQuery() == 0) continue;
                 File.Delete(item.Path);
-                using var update = Command("UPDATE images SET file_path=NULL WHERE id=$id", ("$id", item.Id));
-                update.ExecuteNonQuery();
+                transaction.Commit();
                 removed++;
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)

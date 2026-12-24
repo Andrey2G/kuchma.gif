@@ -10,6 +10,7 @@ public class SettingsTests
         Valid.Validate();
         Assert.False(Valid.Reply.Enabled);
         Assert.False(Valid.Ollama.Enabled);
+        Assert.Equal(3, Valid.Ollama.MaxRetries);
         Assert.Equal("kuchma.gif", Valid.Telegram.DeviceModel);
         Assert.True(Valid.Telegram.IncludeOwnMessages);
         Assert.Equal(60, Valid.Telegram.PollingIntervalSeconds);
@@ -76,6 +77,14 @@ public class SettingsTests
         foreach (var chats in new long[][] { [], [0], [1], [-1, -1] })
             Assert.Throws<InvalidDataException>(() =>
                 (Valid with { Telegram = new() { Chats = chats } }).Validate());
+    }
+
+    [Fact]
+    public void OllamaAllowsZeroRetriesButRejectsNegativeValues()
+    {
+        (Valid with { Ollama = new() { MaxRetries = 0 } }).Validate();
+        Assert.Throws<InvalidDataException>(() =>
+            (Valid with { Ollama = new() { MaxRetries = -1 } }).Validate());
     }
 
     [Fact]

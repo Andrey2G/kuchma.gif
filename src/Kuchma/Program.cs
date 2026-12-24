@@ -9,10 +9,19 @@ bool logging = false;
 try
 {
     var mode = args.FirstOrDefault() ?? "--run";
-    if (args.Length > 2 || mode is not ("--check" or "--verify" or "--list-chats" or "--login" or "--once" or "--run"))
-        throw new ArgumentException("Usage: Kuchma [--check|--verify|--list-chats|--login|--once|--run] [settings.json]");
+    long? retryId = null;
+    if (mode == "--retry-failed" && args.Length > 1 && !args[1].EndsWith(".json", StringComparison.OrdinalIgnoreCase))
+    {
+        if (!long.TryParse(args[1], out var id) || id <= 0)
+            throw new ArgumentException("Use --retry-failed with a positive image ID, or omit the ID to retry all failed images.");
+        retryId = id;
+    }
+    int pathIndex = retryId.HasValue ? 2 : 1;
+    if (args.Length > pathIndex + 1 ||
+        mode is not ("--check" or "--verify" or "--list-chats" or "--retry-failed" or "--login" or "--once" or "--run"))
+        throw new ArgumentException("Usage: Kuchma [--check|--verify|--list-chats|--retry-failed [image-id]|--login|--once|--run] [settings.json]");
 
-    var path = Path.GetFullPath(args.ElementAtOrDefault(1) ?? "appsettings.json");
+    var path = Path.GetFullPath(args.ElementAtOrDefault(pathIndex) ?? "appsettings.json");
     Directory.SetCurrentDirectory(Path.GetDirectoryName(path)!);
     if (mode == "--list-chats")
     {
@@ -26,6 +35,21 @@ try
     }
 
     var settings = Settings.Read(path);
+    if (mode == "--retry-failed")
+    {
+        settings.Validate();
+        if (!File.Exists(settings.Storage.Database))
+            throw new InvalidDataException("The configured SQLite database does not exist.");
+        using var store = new Store(settings.Storage.Database);
+        var (queued, missing) = store.RetryFailed(settings, retryId);
+        if (retryId.HasValue && queued == 0 && missing == 0)
+            throw new InvalidDataException($"No failed image with ID {retryId} in the configured chats.");
+        Console.WriteLine($"Ollama analysis requeued={queued} missingFiles={missing}");
+        if (queued > 0)
+            Console.WriteLine("The worker will process these images on the next poll with Ollama enabled.");
+        return missing == 0 ? 0 : 1;
+    }
+
     // Keep diagnostic commands read-only. During a normal start, log validation failures too.
     if (mode is not ("--check" or "--verify"))
     {
@@ -38,7 +62,8 @@ try
         Console.WriteLine($"Chats: {settings.Telegram.Chats.Length}. " +
             $"IncludeOwnMessages: {settings.Telegram.IncludeOwnMessages}. " +
             $"Replies: {(settings.Reply.Enabled ? "enabled" : "dry run")}. " +
-            $"CooldownMinutes: {settings.Reply.CooldownMinutes}. AI: {settings.Ollama.Enabled}.");
+            $"CooldownMinutes: {settings.Reply.CooldownMinutes}. AI: {settings.Ollama.Enabled}. " +
+            $"Ollama.MaxRetries: {settings.Ollama.MaxRetries}.");
         if (mode == "--verify") Store.Verify(settings.Storage);
         return 0;
     }

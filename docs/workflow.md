@@ -11,6 +11,8 @@
 
 Optional Ollama analysis saves descriptions and visible text separately. It reuses results for identical files in the same chat, loads the model only for pending images and unloads it after each batch by default.
 
+If analysis fails, Kuchma retries on later polls. After the initial attempt and `Ollama.MaxRetries` retries, the image stays `failed` until you [requeue it](troubleshooting.md#retry-failed-ollama-images). Matching and replies continue independently.
+
 ## When does Kuchma reply?
 
 Replies are off by default. With `Reply.Enabled` set to `true`, Kuchma sends at most one reply per message or album. A matching image takes priority over the first repeated URL. Channel replies appear as comments in the linked discussion.

@@ -46,6 +46,8 @@ internal sealed partial class Store : IDisposable
                 random_id INTEGER,
                 sent_message_id INTEGER,
                 analysis_status TEXT NOT NULL DEFAULT 'skipped',
+                analysis_failures INTEGER NOT NULL DEFAULT 0,
+                analysis_last_error TEXT,
                 description TEXT,
                 extracted_text TEXT,
                 UNIQUE(chat_id, message_id)
@@ -86,6 +88,27 @@ internal sealed partial class Store : IDisposable
                 ON reply_activity(chat_id, posted_at) WHERE content_key IS NOT NULL;
             """);
         schema.ExecuteNonQuery();
+        EnsureAnalysisColumns();
+    }
+
+    private void EnsureAnalysisColumns()
+    {
+        // Older databases have a status but no retry history. Upgrade them in place.
+        using var check = Command("SELECT 1 FROM pragma_table_info('images') WHERE name='analysis_failures'");
+        if (check.ExecuteScalar() != null) return;
+
+        using var transaction = connection.BeginTransaction();
+        check.Transaction = transaction;
+        if (check.ExecuteScalar() is null)
+        {
+            using var upgrade = Command("""
+                ALTER TABLE images ADD COLUMN analysis_failures INTEGER NOT NULL DEFAULT 0;
+                ALTER TABLE images ADD COLUMN analysis_last_error TEXT;
+                """);
+            upgrade.Transaction = transaction;
+            upgrade.ExecuteNonQuery();
+        }
+        transaction.Commit();
     }
 
     private SqliteCommand Command(string sql, params (string, object?)[] parameters)

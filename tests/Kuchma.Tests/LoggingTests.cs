@@ -1,3 +1,4 @@
+using System.Net.Http.Json;
 using Serilog;
 using TL;
 
@@ -153,9 +154,9 @@ public sealed class LoggingTests : IDisposable
             using var http = new HttpClient(server);
             var client = new OllamaClient(http, settings.Ollama);
             var batch = store.PendingAnalysis(settings);
-            await client.ProcessBatchAsync(batch, store.CompleteAnalysis, default);
+            await client.ProcessBatchAsync(batch, store.CompleteAnalysis, store.FailAnalysis, default);
             server.Respond = _ => throw new HttpRequestException("private exception SECRET");
-            await client.ProcessBatchAsync(batch, store.CompleteAnalysis, default);
+            await client.ProcessBatchAsync(batch, store.CompleteAnalysis, store.FailAnalysis, default);
         }
         finally
         {
@@ -180,6 +181,71 @@ public sealed class LoggingTests : IDisposable
         Assert.DoesNotContain("SECRET", text);
         Assert.DoesNotContain("A blue rectangle", text);
         Assert.DoesNotContain("Київ", text);
+    }
+
+    [Fact]
+    public async Task InvalidModelJsonLogsProgressStopsLoadingAndCanBeRetriedLater()
+    {
+        var settings = new Settings
+        {
+            Telegram = new() { Chats = [-1] },
+            Ollama = new() { Enabled = true, MaxRetries = 1 },
+            Storage = new() { Images = folder.FullName }
+        };
+        using var store = new Store(Path.Combine(folder.FullName, "retry.db"));
+        var source = new WorkerTests.Source();
+        store.BeginChat(-1, "A", 0, false);
+        source.Posts[-1].Add(new Message { id = 42, media = new MessageMediaPhoto { photo = new Photo { id = 1 } } });
+        Assert.True(await new Worker(settings, store, source).RunOnceAsync(source.Chats, default));
+
+        var server = new OllamaClientTests.FakeServer
+        {
+            Respond = n => n is 2 or 5
+                ? new HttpResponseMessage
+                {
+                    Content = JsonContent.Create(new
+                    {
+                        message = new { content = "{\"description\":\"SECRET" },
+                        done_reason = "length", eval_count = 256
+                    })
+                }
+                : OllamaClientTests.FakeServer.Success()
+        };
+        using var http = new HttpClient(server);
+        var client = new OllamaClient(http, settings.Ollama);
+        Task Poll() => client.ProcessBatchAsync(store.PendingAnalysis(settings),
+            store.CompleteAnalysis, store.FailAnalysis, default);
+
+        var original = Log.Logger;
+        using var logger = Options.CreateLogger();
+        Log.Logger = logger;
+        try
+        {
+            await Poll();
+            await Poll();
+            await Poll();
+            Assert.Equal(6, server.Requests.Count);
+            Assert.Empty(store.PendingAnalysis(settings));
+            Assert.Equal((1, 0), store.RetryFailed(settings, 1));
+            await Poll();
+            Assert.Equal(9, server.Requests.Count);
+            Assert.Empty(store.PendingAnalysis(settings));
+            Assert.Equal((0, 0), store.RetryFailed(settings));
+            Assert.Equal(42, store.ReadCheckpoint(-1)?.LastId);
+        }
+        finally
+        {
+            Log.Logger = original;
+        }
+
+        var text = File.ReadAllText(PathToLog);
+        Assert.Contains("[WRN] Ollama analysis pending for image=1 attempt=1/2", text);
+        Assert.Contains("[ERR] Ollama analysis failed for image=1 attempt=2/2", text);
+        Assert.Contains("stage=model-json reason=JsonException http=200 jsonLine=0 jsonByte=", text);
+        Assert.Contains("doneReason=length tokens=256 maxTokens=256", text);
+        Assert.Contains("Ollama batch ended saved=0 pending=0 failed=1", text);
+        Assert.Contains("Ollama batch ended saved=1 pending=0 failed=0", text);
+        Assert.DoesNotContain("SECRET", text);
     }
 
     [Fact]

@@ -92,6 +92,7 @@ Kuchma validates these settings even when analysis is off. Matching works indepe
 | `RepeatPenalty` | `1.15` | Sets Ollama’s [`repeat_penalty`](https://docs.ollama.com/modelfile#valid-parameters-and-values). Values above `1` discourage repetition. Use `1` for no penalty. Must be finite and positive. |
 | `MaxTokens` | `1024` | Output token budget for the entire JSON answer. Must be positive and below `ContextLength`. Kuchma stores up to 1,000 characters of extracted text. |
 | `MaxRetries` | `3` | Retries after the first failed analysis, one per later poll. The default allows four attempts in total. Set to `0` for one attempt. [Retry manually](troubleshooting.md#retry-failed-ollama-images). |
+| `LogSuccessfulResponses` | `true` | Include the [original model JSON](troubleshooting.md#inspect-successful-json) in `Information` logs after saving an analysis. Set to `false` to hide successful responses. |
 | `LogFailedResponses` | `false` | Include the [failed JSON](troubleshooting.md#inspect-failed-json) in warning and error logs. Enable temporarily because the output can contain private chat text. |
 | `MaxImageDimension` | `1024` | Longest side in pixels of the copy sent to Ollama, from `1` to `8192`. The downloaded file stays unchanged. |
 | `KeepAlive` | `5m` | How long Ollama keeps an idle model loaded. Use `1`–`99999` followed by `s`, `m` or `h`, such as `30s`. |

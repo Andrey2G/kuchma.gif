@@ -46,6 +46,16 @@ dotnet run --project src/Kuchma -- --retry-failed
 
 The command resets the selected failures in SQLite. It leaves Telegram replies and checkpoints alone. The worker processes the images on its next poll with Ollama enabled. Retry before `Storage.RetentionDays` expires. If the file is gone, the command reports it under `missingFiles` and leaves the row failed.
 
+### Inspect successful JSON
+
+With `Ollama.LogSuccessfulResponses` enabled by default, each saved analysis logs the original `message.content` from Ollama at `Information` level. Look for `successfulJson=` in the `Ollama analysis saved` line. This shows the model's answer before Kuchma removes duplicates and limits the saved text. Cached results make no new request.
+
+```bash
+grep -F ' successfulJson=' logs/kuchma.log | tail -n 1
+```
+
+Kuchma escapes quotes and line breaks to keep the response on one line. To keep private chat content out of future logs, set both `Ollama.LogSuccessfulResponses` and `Ollama.LogFailedResponses` to `false` and restart.
+
 ### Inspect failed JSON
 
 Set `Ollama.LogFailedResponses` to `true` and restart the worker. On the next parsing or validation failure, look for `failedJson=` at the end of the warning or error.

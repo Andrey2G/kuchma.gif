@@ -115,6 +115,8 @@ curl -fsS http://localhost:11434/api/tags
 
 Set `Ollama.Enabled` to `true`. After starting the worker, send a fresh photo and look for `Ollama batch ended saved=1 pending=0 failed=0` if it was the only pending image. Images saved during the dry run stay skipped. See [retrying failed images](troubleshooting.md#retry-failed-ollama-images) if analysis fails.
 
+By default, [`successfulJson`](troubleshooting.md#inspect-successful-json) includes descriptions and extracted chat text in the log file, its archives and any enabled console or journal. Set `Ollama.LogSuccessfulResponses` to `false` to hide them.
+
 ## 6. Start the worker
 
 Validate the final settings. If the check succeeds, start the worker.

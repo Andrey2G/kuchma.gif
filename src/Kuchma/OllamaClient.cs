@@ -62,9 +62,14 @@ internal sealed class OllamaClient(HttpClient http, OllamaSettings settings)
                 }
                 save(item, description);
                 saved++;
-                Log.Write(item.Failures > 0 ? LogEventLevel.Information : LogEventLevel.Debug,
-                    "Ollama analysis saved for image={ImageId} attempt={Attempt} elapsed={ElapsedMs} ms",
-                    item.Id, item.Failures + 1, analysis.ElapsedMilliseconds);
+                var level = settings.LogSuccessfulResponses || item.Failures > 0 ? LogEventLevel.Information : LogEventLevel.Debug;
+                if (!Log.IsEnabled(level)) continue;
+                // Log the original answer, before OCR cleanup, only after the save succeeds.
+                var response = settings.LogSuccessfulResponses && diagnostics.Reply?.Message?.Content is { } content
+                    ? diagnostics.ResponseDetails(settings.MaxTokens) + $" successfulJson={JsonSerializer.Serialize(content, LogJson)}"
+                    : "";
+                Log.Write(level, "Ollama analysis saved for image={ImageId} attempt={Attempt} elapsed={ElapsedMs} ms{Details:l}",
+                    item.Id, item.Failures + 1, analysis.ElapsedMilliseconds, response);
             }
         }
         finally
@@ -132,7 +137,12 @@ internal sealed class OllamaClient(HttpClient http, OllamaSettings settings)
             if (error is JsonException json)
                 details += $" jsonLine={json.LineNumber} jsonByte={json.BytePositionInLine}";
             if (Issue != null) details += $" issue={Issue}";
-            if (ResponseJson != null) details += $" responseBytes={Encoding.UTF8.GetByteCount(ResponseJson)}";
+            return details + ResponseDetails(maxTokens);
+        }
+
+        public string ResponseDetails(int maxTokens)
+        {
+            var details = ResponseJson == null ? "" : $" responseBytes={Encoding.UTF8.GetByteCount(ResponseJson)}";
             if (Reply != null)
             {
                 var reason = Reply.DoneReason switch

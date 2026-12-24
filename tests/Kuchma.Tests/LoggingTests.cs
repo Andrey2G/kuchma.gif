@@ -133,7 +133,7 @@ public sealed class LoggingTests : IDisposable
             {
                 Telegram = new() { Chats = [-1, -2] },
                 Reply = new() { Enabled = true, Animations = folder.FullName },
-                Ollama = new() { Enabled = true, Endpoint = "https://private.example" },
+                Ollama = new() { Enabled = true, Endpoint = "https://private.example", LogSuccessfulResponses = false },
                 Storage = new() { Images = folder.FullName }
             };
             File.WriteAllBytes(Path.Combine(folder.FullName, "test.gif"), []);
@@ -181,8 +181,54 @@ public sealed class LoggingTests : IDisposable
         Assert.Contains("HttpRequestException", text);
         Assert.DoesNotContain("private", text);
         Assert.DoesNotContain("SECRET", text);
+        Assert.DoesNotContain("successfulJson=", text);
         Assert.DoesNotContain("A blue rectangle", text);
         Assert.DoesNotContain("Київ", text);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task SuccessfulJsonDefaultsToOriginalModelTextOnOneInformationLine(int failures)
+    {
+        var path = Path.Combine(folder.FullName, "image.jpg");
+        await using (var output = File.Create(path))
+            await new WorkerTests.Source().DownloadAsync(new Message(), output, default);
+        const string content = """
+            {
+              "description": "Київ",
+              "extracted_text": "12V\n1N5822\n1N5822"
+            }
+            """;
+        var server = new OllamaClientTests.FakeServer
+        {
+            Respond = _ => new HttpResponseMessage
+            {
+                Content = JsonContent.Create(new { message = new { content }, done_reason = "stop", eval_count = 32 })
+            }
+        };
+        using var http = new HttpClient(server);
+        var client = new OllamaClient(http, new() { Enabled = true });
+        var original = Log.Logger;
+        using var logger = Options.CreateLogger();
+        Log.Logger = logger;
+        try
+        {
+            await client.ProcessBatchAsync([new AnalysisItem(17, -1, path, [], failures)],
+                (_, result) => Assert.Equal("12V\n1N5822", result.ExtractedText),
+                (_, details, _) => Assert.Fail(details), default);
+        }
+        finally
+        {
+            Log.Logger = original;
+        }
+
+        var line = Assert.Single(File.ReadAllLines(PathToLog), entry => entry.Contains(" successfulJson="));
+        Assert.Contains($"[INF] Ollama analysis saved for image=17 attempt={failures + 1} ", line);
+        Assert.Contains("doneReason=stop tokens=32 ", line);
+        Assert.Contains($"contentBytes={Encoding.UTF8.GetByteCount(content)} ", line);
+        Assert.Contains("Київ", line);
+        Assert.Equal(content, JsonSerializer.Deserialize<string>(line.Split(" successfulJson=", 2)[1]));
     }
 
     [Fact]
@@ -274,8 +320,9 @@ public sealed class LoggingTests : IDisposable
             }
         };
         using var http = new HttpClient(server);
-        var client = new OllamaClient(http, new() { Enabled = true, LogFailedResponses = true });
+        var client = new OllamaClient(http, new() { Enabled = true, LogFailedResponses = true, LogSuccessfulResponses = false });
         var items = Enumerable.Range(1, 5).Select(id => new AnalysisItem(id, -1, path, [])).ToList();
+        items[^1] = items[^1] with { Failures = 1 };
         var original = Log.Logger;
         using var logger = Options.CreateLogger();
         Log.Logger = logger;
@@ -304,6 +351,8 @@ public sealed class LoggingTests : IDisposable
         Assert.Contains($"responseBytes={Encoding.UTF8.GetByteCount(broken)} ", failures[2]);
         Assert.Equal([content, invalid, broken], failures.Select(line =>
             JsonSerializer.Deserialize<string>(line.Split(" failedJson=", 2)[1])));
+        Assert.Contains(lines, line => line.Contains("[INF] Ollama analysis saved for image=5 attempt=2 "));
+        Assert.DoesNotContain(lines, line => line.Contains("successfulJson="));
         Assert.DoesNotContain(lines, line => line.Contains("PRIVATE HTTP") || line.Contains("A blue rectangle"));
     }
 

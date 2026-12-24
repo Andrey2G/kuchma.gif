@@ -119,6 +119,7 @@ internal sealed record OllamaSettings
     public double RepeatPenalty { get; init; } = 1.15;
     public int MaxTokens { get; init; } = 1024;
     public int MaxRetries { get; init; } = 3;
+    public bool LogSuccessfulResponses { get; init; } = true;
     public bool LogFailedResponses { get; init; }
     public int MaxImageDimension { get; init; } = 1024;
     public string KeepAlive { get; init; } = "5m";

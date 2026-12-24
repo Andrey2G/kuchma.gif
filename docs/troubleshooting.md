@@ -7,7 +7,7 @@ The [example settings](../appsettings.example.json) send application logs to `lo
 | The terminal or journal is quiet | The example sets `Logging.Console` to `false`. Set it to `true` and restart to see application logs there too. Sign-in prompts still appear in the terminal. |
 | No new entries in the file | [Validate settings](#offline-checks) and check the [log path and level](configuration.md#logging). The worker needs write access and `Information` or a more detailed level to show poll summaries. |
 | `Set TELEGRAM_API_ID and TELEGRAM_API_HASH before signing in.` | [Export both credentials](telegram-setup.md) in the same Bash terminal that starts the client. The API ID must be a positive integer. |
-| `No active Telegram dialog found` | Check that the signed-in account has joined the chat and that `Telegram.Chats` contains only your signed numeric IDs. |
+| `No active Telegram dialog found` | Check that the signed-in account has joined the chat. For a `t.me/c/` link, [calculate the signed ID](telegram-setup.md#from-a-private-supergroup-or-channel-link). For example, `1234567890` becomes `-1001234567890`. After a group upgrade, replace the old ID and restart. |
 | Sign-in works but no images or links appear | `--login` only signs in and checks the chats. With replies off, run the [two-poll test](QUICKSTART.md#4-sign-in-and-test). Use a new unprotected photo or URL. For your own posts, check `Telegram.IncludeOwnMessages`. Older messages stay skipped. |
 | A video arrives instead of the first GIF | Dry-run posts count toward the total. Try a fresh URL twice in the same chat. |
 | Exact matches still show a percentage | Remove `{similarity}%` from `Reply.ExactTemplate`. If only the old `Reply.LinkTemplate` is set, Kuchma uses it for all exact matches. |

@@ -25,16 +25,35 @@ From the repository root, copy the [example settings](../appsettings.example.jso
 [[ -e appsettings.json ]] || cp appsettings.example.json appsettings.json
 ```
 
-In `appsettings.json`, replace only the sample `Telegram.Chats` array. Use a unique negative number for each group or channel you have joined.
+Kuchma uses [Telegram’s signed chat IDs](https://core.telegram.org/api/bots/ids). Each group or channel in `Telegram.Chats` needs a unique negative number.
+
+### From a private supergroup or channel link
+
+1. Right-click a new post in Telegram Desktop and choose **Copy Message Link**.
+2. Take the first number after `/c/`. In `https://t.me/c/1234567890/42`, the raw chat ID is `1234567890`. The final `42` identifies the message. [Links with a topic ID](https://core.telegram.org/api/links#message-links) use the same first number.
+3. Calculate `-(1000000000000 + raw_chat_id)`. For a **10-digit** raw ID, this is the same as putting `-100` in front. A minus sign alone gives a basic group ID.
+
+To calculate it in Bash, replace `1234567890` with the number from your link.
+
+```bash
+raw_chat_id=1234567890
+echo $(( -(1000000000000 + raw_chat_id) ))
+```
+
+Put the result in the existing `Telegram.Chats` array in `appsettings.json`.
 
 ```json
 {
   "Telegram": {
-    "Chats": [-1001234567890, -123]
+    "Chats": [-1001234567890]
   }
 }
 ```
 
-For a link like `https://t.me/c/1234567890/42`, the channel or supergroup ID is `1234567890` and the message ID is `42`. Add `1000000000000` to the channel ID and negate the result to get `-1001234567890`. A public link such as `https://t.me/name/42` only shows the username and message ID.
+**After upgrading a basic group**, copy a link from a post sent after the upgrade. Replace the old ID and restart Kuchma. The first poll saves the new chat’s latest message ID and skips earlier posts.
 
-For a basic group, negate its raw ID directly (`123` becomes `-123`). If you already have a [signed chat ID](https://core.telegram.org/api/bots/ids), use it unchanged.
+### Other ID formats
+
+- **Basic group** — Negate the raw ID directly. For example, `123` becomes `-123`.
+- **Already signed ID** — Use it unchanged.
+- **Public link** — `https://t.me/name/42` contains a username and message ID. You need the group or channel’s numeric ID to configure Kuchma.

@@ -21,7 +21,7 @@ export TELEGRAM_API_ID TELEGRAM_API_HASH
 
 ## 3. Choose chats and matching settings
 
-In `appsettings.json`, replace the sample `Telegram.Chats` array with your [signed chat IDs](telegram-setup.md#3-configure-chat-ids), for example `[-1001234567890]`.
+In `appsettings.json`, replace the sample `Telegram.Chats` array with your [signed chat IDs](telegram-setup.md#3-configure-chat-ids), for example `[-1001234567890]`. See the [configuration reference](configuration.md) for all settings, defaults and limits.
 
 | Setting | Default | What to change |
 | --- | --- | --- |

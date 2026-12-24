@@ -1,0 +1,95 @@
+# appsettings.json reference
+
+[Telegram](#telegram) · [Matching](#matching) · [Reply](#reply) · [Ollama](#ollama) · [Storage](#storage) · [Logging](#logging)
+
+Start with [appsettings.example.json](../appsettings.example.json) and replace the sample chat IDs. The tables show what Kuchma uses when you omit a setting. Names are case-sensitive. Unknown settings fail validation.
+
+Use whole numbers for numeric settings except `Matching.SimilarityThreshold` and `Ollama.Temperature`, which also accept decimals. Relative paths start in the directory containing `appsettings.json`. Keep [Telegram credentials](telegram-setup.md#2-set-the-credentials) in environment variables.
+
+After editing, run this check from the repository root, then restart the worker.
+
+```bash
+dotnet run --project src/Kuchma -- --check
+```
+
+## Telegram
+
+| Setting | Default | What it controls |
+| --- | --- | --- |
+| `DeviceModel` | `kuchma.gif` | Device name shown in Telegram → Settings → Devices. Must contain text. |
+| `Chats` | Required | Array of unique negative [group or channel IDs](telegram-setup.md#3-configure-chat-ids), such as `[-1001234567890, -123]`. Each chat has its own history. |
+| `IncludeOwnMessages` | `true` | Include your own links and photos. Kuchma skips outgoing GIF and MP4 reply captions to avoid loops. |
+| `PollingIntervalSeconds` | `60` | Seconds between polls, from `1` to `86400`. |
+| `InitialHistoryLimit` | `1000` | Legacy setting. Limits how many messages to read when resuming an interrupted import. Must be at least `0`. New chats always start at the latest message. |
+
+## Matching
+
+| Setting | Default | What it controls |
+| --- | --- | --- |
+| `SimilarityThreshold` | `95` | Minimum image similarity in percent, above `0` and up to `100`. A score equal to the threshold qualifies. URLs always require an exact match. |
+| `MinimumQuality` | `50` | Minimum PDQ fingerprint quality for both images, from `0` to `100`. Identical files match even below this limit. |
+
+## Reply
+
+Kuchma checks the captions and media files when `Reply.Enabled` is `true`.
+
+| Setting | Default | What it controls |
+| --- | --- | --- |
+| `Enabled` | `false` | Set to `true` to post from your account. A dry run saves matches and advances checkpoints without sending replies. |
+| `Animations` | `assets` | Folder containing at least one GIF. Kuchma picks one at random for the first repost. |
+| `RepeatVideo` | `assets/repeat/kuchma.mp4` | MP4 with audio for normal replies from the third appearance onward. |
+| `CooldownMinutes` | `60` | If the same sender reposts the same content in the same chat within this many minutes of a normal reply, Kuchma warns once and stays silent for the same duration. Set to `0` to disable both. [See the timeline](workflow.md#bot-protection-and-cooldown). |
+| `ShameVideo` | `assets/repeat/shame.mp4` | Warning MP4. It can be silent. Required when the cooldown is enabled. |
+| `ShameTemplate` | `no-no-no` | Warning caption. Must contain text when the cooldown is enabled. |
+| `Template` | See below | Caption for image matches below 100%. Must include `{similarity}`. |
+| `ExactTemplate` | See below | Caption for 100% image matches and repeated URLs. Must contain text. |
+| `Animation` | Unset | Legacy path to a single GIF. Used only when `Animations` is omitted. |
+| `LinkTemplate` | Unset | Legacy fallback for `ExactTemplate`. An explicit `ExactTemplate` takes priority. |
+
+**Built-in captions inside `Reply`**
+
+```json
+{
+  "Template": "Баян! Збіг — {similarity}%. Перша публікація — [тут]({first_seen})",
+  "ExactTemplate": "Це ж було вже! Перше згадування — [тут]({first_seen})"
+}
+```
+
+The example file uses “Рівень кучмізму” in place of “Збіг —” in `Template`. You can customize both captions.
+
+- `{similarity}%` displays the score with a percent sign.
+- `{first_seen}` displays the first matching post’s URL. Use `[тут]({first_seen})` to make **тут** clickable. Basic groups show a message number instead.
+
+## Ollama
+
+Kuchma validates these settings even when analysis is off. Matching works independently of Ollama.
+
+| Setting | Default | What it controls |
+| --- | --- | --- |
+| `Enabled` | `false` | Describe new images and extract visible text in every configured chat. Kuchma loads the model only when images need analysis. |
+| `Endpoint` | `http://localhost:11434` | HTTP or HTTPS base URL reachable from Kuchma. Use the exposed port and omit `/api`. [Check the endpoint](QUICKSTART.md#5-enable-optional-features). |
+| `Model` | `qwen3-vl:2b-instruct` | Name and tag of the vision model installed on the Ollama server. |
+| `ContextLength` | `4096` | Context window in tokens. Must be greater than `MaxTokens`. |
+| `Temperature` | `0` | Controls how much the wording varies. Use `0` for more consistent descriptions. Negative values are invalid. |
+| `MaxTokens` | `256` | Maximum tokens for the description and extracted text combined. Must be positive. |
+| `MaxImageDimension` | `1024` | Longest side in pixels of the copy sent to Ollama, from `1` to `8192`. The downloaded file stays unchanged. |
+| `KeepAlive` | `5m` | How long Ollama keeps an idle model loaded. Use `1`–`99999` followed by `s`, `m` or `h`, such as `30s`. |
+| `UnloadAfterProcessing` | `true` | Request immediate unloading after each batch to free memory. Set to `false` to let `KeepAlive` control unloading. |
+
+## Storage
+
+| Setting | Default | What it controls |
+| --- | --- | --- |
+| `Database` | `data/kuchma.db` | SQLite file for checkpoints, links, fingerprints, descriptions, replies and cooldowns. |
+| `Images` | `data/images` | Folder for downloaded images, organized by chat ID. |
+| `RetentionDays` | `30` | Days to keep files after download, from `0` to `365000`. Set to `0` to keep them indefinitely. Cleanup preserves files with pending work and keeps the matching history in SQLite. |
+
+## Logging
+
+| Setting | Default | What it controls |
+| --- | --- | --- |
+| `Level` | `Information` | Minimum severity. Choose `Verbose`, `Debug`, `Information`, `Warning`, `Error` or `Fatal`. `Critical` also means `Fatal`. Use `Debug` for checkpoints and PDQ distances. |
+| `Console` | `true` | Also print log entries to the console. Set to `false` for file-only logging. |
+| `File` | `logs/kuchma.log` | Active log file. The name must end in `.log` and stays the same after rotation. |
+| `MaxFileSizeMB` | `10` | Rotate the log before the next entry once it reaches this size in MB. Minimum `1`. |
+| `MaxArchiveFiles` | `5` | Number of rotated logs to keep in the `archive/` folder beside the active log, from `1` to `1000`. |

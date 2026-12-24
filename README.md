@@ -32,3 +32,7 @@ Kuchma starts at each chat’s latest message and checks for new posts every 60 
 - [PDQ](https://github.com/meta/ThreatExchange/blob/main/pdq/README.md) is Meta’s image fingerprinting algorithm. Kuchma uses [PdqHash](https://github.com/crispthinking/PdqHash) to generate the fingerprints.
 - [FFmpeg](https://ffmpeg.org/) provides `ffprobe` to check video duration and `ffmpeg` to extract frames.
 - [WTelegramClient](https://github.com/wiz0u/WTelegramClient) handles Telegram sign-in, message polling, media downloads, and replies.
+
+## License
+
+Kuchma’s source code and documentation are available under the [MIT License](LICENSE). Third-party media in `assets/` is excluded.

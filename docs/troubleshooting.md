@@ -1,10 +1,27 @@
 # Troubleshooting
 
+The [example settings](../appsettings.example.json) send application logs to `logs/kuchma.log`. From the repository root, run `tail -F logs/kuchma.log` while testing. If you changed `Logging.File`, use that path.
+
 | Symptom | What to check |
 | --- | --- |
+| The terminal or journal is quiet | The example sets `Logging.Console` to `false`. Set it to `true` and restart to see application logs there too. Sign-in prompts still appear in the terminal. |
+| No new entries in the file | [Validate settings](#offline-checks) and check the [log path and level](configuration.md#logging). The worker needs write access and `Information` or a more detailed level to show poll summaries. |
 | `Set TELEGRAM_API_ID and TELEGRAM_API_HASH before signing in.` | [Export both credentials](telegram-setup.md) in the same Bash terminal that starts the client. The API ID must be a positive integer. |
 | `No active Telegram dialog found` | Check that the signed-in account has joined the chat and that `Telegram.Chats` contains only your signed numeric IDs. |
-| Sign-in works but no images or links appear | Run `--once` to set the initial checkpoint. Send a new unprotected photo or URL, then run `--once` again. To test with your own account, set `Telegram.IncludeOwnMessages` to `true` (the default). Restart the worker after changes. Previously skipped messages stay skipped. |
+| Sign-in works but no images or links appear | `--login` only signs in and checks the chats. With replies off, run the [two-poll test](QUICKSTART.md#4-sign-in-and-test). Use a new unprotected photo or URL. For your own posts, check `Telegram.IncludeOwnMessages`. Older messages stay skipped. |
+| A video arrives instead of the first GIF | Dry-run posts count toward the total. Try a fresh URL twice in the same chat. |
 | Exact matches still show a percentage | Remove `{similarity}%` from `Reply.ExactTemplate`. If only the old `Reply.LinkTemplate` is set, Kuchma uses it for all exact matches. |
-| A match appears in the log but no reply is sent | `Reply suppressed by cooldown` means this sender already received a warning for that link or image in this chat. Otherwise check `Reply.Enabled`, posting permissions, and the [reply assets](QUICKSTART.md#5-enable-optional-features). Channel posts need comments enabled. Matches recorded in dry-run mode stay silent. |
-| No new log entries | `--check` and `--verify` print to the console only. Run `--check` to catch settings errors, then check that the worker can write to the [log directory](QUICKSTART.md#follow-the-log). |
+| A match appears in the log but no reply is sent | Dry-run matches stay silent after enabling replies. For new matches, check `Reply.Enabled`, posting permissions and [reply assets](QUICKSTART.md#replies). Channel posts need comments enabled. `Reply suppressed by cooldown` means this sender already received a warning for that link or image. |
+| Ollama stays idle | [Check the endpoint and model](QUICKSTART.md#image-descriptions-with-ollama). Test with a new photo after enabling analysis. Identical files in the same chat reuse saved descriptions. |
+
+## Offline checks
+
+Both commands print to the terminal even when console logging is off. Neither connects to Telegram.
+
+```bash
+# Validate settings and any enabled reply assets.
+dotnet run --project src/Kuchma -- --check
+
+# Check an existing SQLite database, show chat checkpoints and verify retained images.
+dotnet run --project src/Kuchma -- --verify
+```

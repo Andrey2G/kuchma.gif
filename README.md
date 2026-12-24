@@ -1,14 +1,16 @@
 # kuchma.gif
 
-A Linux client that uses your Telegram account to spot repeated images and links within each group or channel. It can reply with a GIF or video and a link to the first matching post. By default, only partial image matches show a similarity score. Optional Ollama image descriptions run independently of matching.
+Kuchma is a Linux client that uses your Telegram account to spot repeated images and links within each group or channel. The example configuration starts in dry-run mode. Enable replies to send a GIF or video with a link to the first matching post. Only partial image matches show a score by default.
+
+**[Quickstart](docs/QUICKSTART.md)** · [Workflow](docs/workflow.md) · [Telegram setup](docs/telegram-setup.md) · [Configuration](docs/configuration.md) · [Example settings](appsettings.example.json) · [Linux service](docs/QUICKSTART.md#linux-service) · [Troubleshooting](docs/troubleshooting.md)
 
 ## How it works
 
 ```mermaid
 flowchart TD
-    A["New message"] --> B["Check images and URLs against earlier posts in this chat"]
+    A["New message"] --> B["Compare images and URLs within this chat"]
     B --> C[("Save the result and message ID in SQLite")]
-    C -->|Match and replies enabled| R{"Recent reply to this sender for this link or image?"}
+    C -->|Match and replies enabled| R{"Recent reply to this sender<br/>for this link or image?"}
     R -->|None| D{"Two or more earlier posts?"}
     R -->|Normal reply| H["Send the warning video once"]
     R -->|Warning| I["Skip the reply"]
@@ -17,15 +19,13 @@ flowchart TD
     C -.->|Image and descriptions enabled| E["Describe the image and extract text with Ollama"]
 ```
 
-URLs must match exactly. Identical files score 100%. Other images use the percentage of matching PDQ fingerprint bits, with a default threshold of 95%.
+URLs must match exactly. Identical files score 100%. Other images need at least 95% matching PDQ fingerprint bits by default. Optional Ollama analysis runs independently of matching.
 
 SQLite keeps setup simple by storing checkpoints, image fingerprints, URLs, and matches in one local file.
 
 ## Polling and replies
 
-The client polls each chat every 60 seconds by default (`Telegram.PollingIntervalSeconds`). With [replies enabled](docs/QUICKSTART.md#5-enable-optional-features), repeated posts of the same link or image by one sender in one chat get a normal reply, then one warning, then an hour of silence (`Reply.CooldownMinutes`).
-
-**[Quickstart](docs/QUICKSTART.md)** · [Workflow](docs/workflow.md) · [Telegram setup](docs/telegram-setup.md) · [Configuration](docs/configuration.md) · [Example settings](appsettings.example.json) · [Linux service](docs/QUICKSTART.md#linux-service) · [Troubleshooting](docs/troubleshooting.md)
+Kuchma starts at each chat’s latest message and checks for new posts every 60 seconds by default (`Telegram.PollingIntervalSeconds`). With [replies enabled](docs/QUICKSTART.md#replies), a second repost by the same sender within an hour triggers one warning and a [cooldown](docs/workflow.md#bot-protection-and-cooldown) for that image or link in that chat.
 
 ## References
 

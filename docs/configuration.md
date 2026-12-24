@@ -2,11 +2,11 @@
 
 [Telegram](#telegram) · [Matching](#matching) · [Reply](#reply) · [Ollama](#ollama) · [Storage](#storage) · [Logging](#logging)
 
-Start with [appsettings.example.json](../appsettings.example.json) and replace the sample chat IDs. The tables show what Kuchma uses when you omit a setting. Names are case-sensitive. Unknown settings fail validation.
+Start with [appsettings.example.json](../appsettings.example.json) and replace the sample chat IDs. The tables show the **built-in defaults** used when a setting is omitted. The example overrides `Reply.Template` and `Logging.Console`. Names are case-sensitive. Unknown settings fail validation.
 
 Use whole numbers for numeric settings except `Matching.SimilarityThreshold` and `Ollama.Temperature`, which also accept decimals. Relative paths start in the directory containing `appsettings.json`. Keep [Telegram credentials](telegram-setup.md#2-set-the-credentials) in environment variables.
 
-After editing, run this check from the repository root, then restart the worker.
+After editing, validate the file from the repository root, then restart the worker. This check runs offline.
 
 ```bash
 dotnet run --project src/Kuchma -- --check
@@ -38,7 +38,7 @@ Kuchma checks the captions and media files when `Reply.Enabled` is `true`.
 | `Enabled` | `false` | Set to `true` to post from your account. A dry run saves matches and advances checkpoints without sending replies. |
 | `Animations` | `assets` | Folder containing at least one GIF. Kuchma picks one at random for the first repost. |
 | `RepeatVideo` | `assets/repeat/kuchma.mp4` | MP4 with audio for normal replies from the third appearance onward. |
-| `CooldownMinutes` | `60` | If the same sender reposts the same content in the same chat within this many minutes of a normal reply, Kuchma warns once and stays silent for the same duration. Set to `0` to disable both. [See the timeline](workflow.md#bot-protection-and-cooldown). |
+| `CooldownMinutes` | `60` | Window for a repeat warning and duration of silence after the warning, per sender, content and chat. Set to `0` to disable both. [See the timeline](workflow.md#bot-protection-and-cooldown). |
 | `ShameVideo` | `assets/repeat/shame.mp4` | Warning MP4. It can be silent. Required when the cooldown is enabled. |
 | `ShameTemplate` | `no-no-no` | Warning caption. Must contain text when the cooldown is enabled. |
 | `Template` | See below | Caption for image matches below 100%. Must include `{similarity}`. |
@@ -66,8 +66,8 @@ Kuchma validates these settings even when analysis is off. Matching works indepe
 
 | Setting | Default | What it controls |
 | --- | --- | --- |
-| `Enabled` | `false` | Describe new images and extract visible text in every configured chat. Kuchma loads the model only when images need analysis. |
-| `Endpoint` | `http://localhost:11434` | HTTP or HTTPS base URL reachable from Kuchma. Use the exposed port and omit `/api`. [Check the endpoint](QUICKSTART.md#5-enable-optional-features). |
+| `Enabled` | `false` | Describe new images and extract visible text in every configured chat. Images saved while disabled stay skipped. Identical files in the same chat reuse completed results. |
+| `Endpoint` | `http://localhost:11434` | HTTP or HTTPS base URL reachable from Kuchma. Use the exposed port and omit `/api`. [Check the endpoint](QUICKSTART.md#image-descriptions-with-ollama). |
 | `Model` | `qwen3-vl:2b-instruct` | Name and tag of the vision model installed on the Ollama server. |
 | `ContextLength` | `4096` | Context window in tokens. Must be greater than `MaxTokens`. |
 | `Temperature` | `0` | Controls how much the wording varies. Use `0` for more consistent descriptions. Negative values are invalid. |
@@ -86,10 +86,12 @@ Kuchma validates these settings even when analysis is off. Matching works indepe
 
 ## Logging
 
+The example sets `Logging.Console` to `false`, so `--login`, `--once` and `--run` log to the file only. Sign-in prompts and output from `--check` and `--verify` still appear in the terminal.
+
 | Setting | Default | What it controls |
 | --- | --- | --- |
 | `Level` | `Information` | Minimum severity. Choose `Verbose`, `Debug`, `Information`, `Warning`, `Error` or `Fatal`. `Critical` also means `Fatal`. Use `Debug` for checkpoints and PDQ distances. |
-| `Console` | `true` | Also print log entries to the console. Set to `false` for file-only logging. |
+| `Console` | `true` | Set to `true` to also print log entries to the terminal or systemd journal. |
 | `File` | `logs/kuchma.log` | Active log file. The name must end in `.log` and stays the same after rotation. |
 | `MaxFileSizeMB` | `10` | Rotate the log before the next entry once it reaches this size in MB. Minimum `1`. |
 | `MaxArchiveFiles` | `5` | Number of rotated logs to keep in the `archive/` folder beside the active log, from `1` to `1000`. |

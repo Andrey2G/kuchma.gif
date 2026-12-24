@@ -4,7 +4,7 @@
 
 Start with [appsettings.example.json](../appsettings.example.json) and replace the sample chat IDs. The tables show the **built-in defaults** used when a setting is omitted. The example overrides `Reply.Template` and `Logging.Console`. Names are case-sensitive. Unknown settings fail validation.
 
-Use whole numbers for numeric settings except the two similarity thresholds and `Ollama.Temperature`, which also accept decimals. Relative paths start in the directory containing `appsettings.json`. Keep [Telegram credentials](telegram-setup.md#2-set-the-credentials) in environment variables.
+The two similarity thresholds, `Ollama.Temperature` and `Ollama.RepeatPenalty` accept decimals. Use whole numbers for other numeric settings. Relative paths start in the directory containing `appsettings.json`. Keep [Telegram credentials](telegram-setup.md#2-set-the-credentials) in environment variables.
 
 After editing, validate the file from the repository root, then restart the worker. This check runs offline.
 
@@ -84,12 +84,13 @@ Kuchma validates these settings even when analysis is off. Matching works indepe
 
 | Setting | Default | What it controls |
 | --- | --- | --- |
-| `Enabled` | `false` | Describe new images and eligible video previews and extract visible text in every configured chat. Files saved while disabled stay skipped. Identical files in the same chat reuse completed results. |
+| `Enabled` | `false` | Describe new images and eligible video previews and extract [meaningful text](workflow.md#optional-descriptions) in every configured chat. Files saved while disabled stay skipped. Identical files in the same chat reuse completed results. |
 | `Endpoint` | `http://localhost:11434` | HTTP or HTTPS base URL reachable from Kuchma. Use the exposed port and omit `/api`. [Check the endpoint](QUICKSTART.md#image-descriptions-with-ollama). |
 | `Model` | `qwen3-vl:2b-instruct` | Name and tag of the vision model installed on the Ollama server. |
 | `ContextLength` | `4096` | Context window in tokens. Must be greater than `MaxTokens`. |
 | `Temperature` | `0` | Controls how much the wording varies. Use `0` for more consistent descriptions. Negative values are invalid. |
-| `MaxTokens` | `256` | Maximum tokens for the description and extracted text combined. Must be positive. |
+| `RepeatPenalty` | `1.15` | Sets Ollama’s [`repeat_penalty`](https://docs.ollama.com/modelfile#valid-parameters-and-values). Values above `1` discourage repetition. Use `1` for no penalty. Must be finite and positive. |
+| `MaxTokens` | `1024` | Output token budget for the entire JSON answer. Must be positive and below `ContextLength`. Kuchma stores up to 1,000 characters of extracted text. |
 | `MaxRetries` | `3` | Retries after the first failed analysis, one per later poll. The default allows four attempts in total. Set to `0` for one attempt. [Retry manually](troubleshooting.md#retry-failed-ollama-images). |
 | `LogFailedResponses` | `false` | Include the [failed JSON](troubleshooting.md#inspect-failed-json) in warning and error logs. Enable temporarily because the output can contain private chat text. |
 | `MaxImageDimension` | `1024` | Longest side in pixels of the copy sent to Ollama, from `1` to `8192`. The downloaded file stays unchanged. |

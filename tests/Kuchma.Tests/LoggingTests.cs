@@ -191,7 +191,7 @@ public sealed class LoggingTests : IDisposable
         var settings = new Settings
         {
             Telegram = new() { Chats = [-1] },
-            Ollama = new() { Enabled = true, MaxRetries = 1 },
+            Ollama = new() { Enabled = true, MaxTokens = 256, MaxRetries = 1 },
             Storage = new() { Images = folder.FullName }
         };
         using var store = new Store(Path.Combine(folder.FullName, "retry.db"));

@@ -116,7 +116,8 @@ internal sealed record OllamaSettings
     public string Model { get; init; } = "qwen3-vl:2b-instruct";
     public int ContextLength { get; init; } = 4096;
     public double Temperature { get; init; } = 0;
-    public int MaxTokens { get; init; } = 256;
+    public double RepeatPenalty { get; init; } = 1.15;
+    public int MaxTokens { get; init; } = 1024;
     public int MaxRetries { get; init; } = 3;
     public bool LogFailedResponses { get; init; }
     public int MaxImageDimension { get; init; } = 1024;
@@ -140,6 +141,8 @@ internal sealed record OllamaSettings
             throw new InvalidDataException("Ollama.MaxImageDimension must be between 1 and 8192 pixels.");
         if (Temperature < 0)
             throw new InvalidDataException("Ollama.Temperature cannot be negative.");
+        if (!double.IsFinite(RepeatPenalty) || RepeatPenalty <= 0)
+            throw new InvalidDataException("Ollama.RepeatPenalty must be a finite number greater than zero.");
         if (!Regex.IsMatch(KeepAlive, @"^[1-9][0-9]{0,4}[smh]\z"))
             throw new InvalidDataException("Ollama.KeepAlive must be 1 to 99999 followed by s, m or h, for example 5m.");
     }

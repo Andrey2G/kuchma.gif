@@ -10,6 +10,8 @@ public class SettingsTests
         Valid.Validate();
         Assert.False(Valid.Reply.Enabled);
         Assert.False(Valid.Ollama.Enabled);
+        Assert.Equal(1.15, Valid.Ollama.RepeatPenalty);
+        Assert.Equal(1024, Valid.Ollama.MaxTokens);
         Assert.Equal(3, Valid.Ollama.MaxRetries);
         Assert.Equal("kuchma.gif", Valid.Telegram.DeviceModel);
         Assert.True(Valid.Telegram.IncludeOwnMessages);
@@ -102,6 +104,8 @@ public class SettingsTests
     [InlineData("""{"MaxImageDimension":0}""", "MaxImageDimension")]
     [InlineData("""{"MaxImageDimension":8193}""", "MaxImageDimension")]
     [InlineData("""{"Temperature":-1}""", "Temperature")]
+    [InlineData("""{"RepeatPenalty":0}""", "RepeatPenalty")]
+    [InlineData("""{"RepeatPenalty":-1}""", "RepeatPenalty")]
     [InlineData("""{"KeepAlive":"0m"}""", "KeepAlive")]
     public void OllamaNamesTheInvalidSetting(string json, string setting)
     {

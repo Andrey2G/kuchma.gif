@@ -89,15 +89,100 @@ public sealed class OllamaClientTests : IDisposable
         AssertUnloaded();
     }
 
-    [Fact]
-    public async Task SendsOneChronologicalPreviewPerVideo()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RequestsMeaningfulTextForImagesAndVideoPreviews(bool isVideo)
     {
-        await new OllamaClient(http, settings).ProcessBatchAsync(
-            [Item(1) with { IsVideo = true }], (_, _) => { }, UnexpectedFailure, default);
-        var message = Assert.Single(server.Requests, r => r.Path == "/api/chat").Body.GetProperty("messages")[0];
-        Assert.Contains("video frames in time order", message.GetProperty("content").GetString());
+        await new OllamaClient(http, settings with { RepeatPenalty = 1.25 }).ProcessBatchAsync(
+            [Item(1) with { IsVideo = isVideo }], (_, _) => { }, UnexpectedFailure, default);
+        var body = Assert.Single(server.Requests, r => r.Path == "/api/chat").Body;
+        Assert.Equal(1.25, body.GetProperty("options").GetProperty("repeat_penalty").GetDouble());
+        var message = body.GetProperty("messages")[0];
+        var prompt = message.GetProperty("content").GetString()!;
+        Assert.Contains("1000", prompt.Replace(",", ""));
+        Assert.Matches("(?i)counter|votes|likes|views", prompt);
+        if (isVideo) Assert.Contains("video frames in time order", prompt);
         Assert.Equal(1, message.GetProperty("images").GetArrayLength());
         AssertUnloaded();
+    }
+
+    [Theory]
+    [InlineData("1 1 725 ", false)]
+    [InlineData("1 1 725 ", true)]
+    [InlineData("1N5822 ", true)]
+    public async Task RejectsRepetitionLoopsAndContinuesTheBatch(string sequence, bool truncated)
+    {
+        string loop = JsonSerializer.Serialize(new
+        {
+            description = "An image.", extracted_text = "SECRET " + string.Concat(Enumerable.Repeat(sequence, 40))
+        });
+        server.Respond = n => n == 2 ? new HttpResponseMessage
+        {
+            Content = JsonContent.Create(new
+            {
+                message = new { content = truncated ? loop[..^2] : loop }, done_reason = truncated ? "length" : "stop"
+            })
+        } : FakeServer.Success();
+        var saved = new List<long>();
+        var failed = new List<long>();
+        await new OllamaClient(http, settings).ProcessBatchAsync([Item(1), Item(2)],
+            (item, _) => saved.Add(item.Id), (item, details, _) =>
+            {
+                Assert.Contains("issue=repetitive-output", details);
+                Assert.DoesNotContain("SECRET", details);
+                failed.Add(item.Id);
+            }, default);
+        Assert.Equal(1, Assert.Single(failed));
+        Assert.Equal(2, Assert.Single(saved));
+        AssertUnloaded();
+    }
+
+    [Fact]
+    public async Task SavesEachPartNumberOnceAcrossLinesWithoutRemovingDatesOrValues()
+    {
+        var text = "12V → 5V " + string.Concat(Enumerable.Repeat("1N5822 ", 575)) +
+                   "KT803 24.12.2026\n1n5822 470 kt803 24.12.2026";
+        server.Respond = _ => FakeServer.Chat(JsonSerializer.Serialize(new
+        {
+            description = "A circuit.", extracted_text = text
+        }));
+        var saved = new List<string>();
+        await new OllamaClient(http, settings).ProcessBatchAsync([Item(1)],
+            (_, result) => saved.Add(result.ExtractedText), UnexpectedFailure, default);
+        Assert.Equal("12V → 5V 1N5822 KT803 24.12.2026\n470 24.12.2026", Assert.Single(saved));
+        Assert.Equal("1N5822, 1N5822-A, 1N5822B", OllamaText.DeduplicateParts("1N5822, 1n5822, 1N5822-A, 1N5822B"));
+    }
+
+    [Fact]
+    public void DetectsLongRunsWithoutRejectingOrdinaryRepetition()
+    {
+        Assert.True(OllamaText.HasLoop("Heading " + string.Concat(Enumerable.Repeat("нова сторінка ", 8))));
+        Assert.True(OllamaText.HasLoop(new string('7', 80)));
+        Assert.False(OllamaText.HasLoop("2026 2026 2026\nVery, very important!"));
+        Assert.False(OllamaText.HasLoop("12V → 5V 1N5822 1N5822 1N5822"));
+        Assert.False(OllamaText.HasLoop(new string(' ', 80)));
+    }
+
+    [Fact]
+    public void KeepsDistinctLabelsAndRemovesRepeatedLines()
+    {
+        Assert.Equal("12V → 5V\n1N5822\n470", OllamaText.Clean(" 12V → 5V\r\n1N5822\n470\n1N5822  "));
+    }
+
+    [Fact]
+    public async Task PreservesMeaningfulNumbersAndEmptyTextAndLimitsOcrWithoutSplittingEmoji()
+    {
+        const string facts = "Київ 24.12.2026 — 1 725. Oslo 24.12.2026 — 1 725.";
+        string firstThousand = string.Join(" ", Enumerable.Range(1000, 200)) + "🌍";
+        string[] texts = [facts, "", firstThousand + " extra"];
+        server.Respond = n => n is >= 2 and <= 4
+            ? FakeServer.Chat(JsonSerializer.Serialize(new { description = "A chart.", extracted_text = texts[n - 2] }))
+            : FakeServer.Success();
+        var saved = new List<string>();
+        await new OllamaClient(http, settings).ProcessBatchAsync([Item(1), Item(2), Item(3)],
+            (_, result) => saved.Add(result.ExtractedText), UnexpectedFailure, default);
+        Assert.Equal([facts, "", firstThousand], saved);
     }
 
     [Fact]

@@ -21,7 +21,11 @@ Audio has no effect on visual similarity. Brief edits between samples can go unn
 
 ## Optional descriptions
 
-Ollama receives an image or one preview of up to six video frames in time order. It saves a description and visible text. Kuchma reuses results for identical files in the same chat, loads the model only for pending work and unloads it after each batch by default.
+Ollama receives an image or one preview of up to six video frames in time order. Kuchma asks for a short description and relevant text in the original language, including captions, comments, dates and technical labels. The prompt asks the model to skip interface elements, usernames and reaction counters.
+
+For a complete answer, Kuchma keeps the first occurrence of each part code such as `1N5822`, including across lines. It rejects remaining repetition loops, removes duplicate lines and saves up to 1,000 characters of extracted text. Different suffixes such as `1N5822-A` stay distinct.
+
+Kuchma reuses results for identical files in the same chat, loads the model only for pending work and unloads it after each batch by default.
 
 If analysis fails, Kuchma retries on later polls. After the initial attempt and `Ollama.MaxRetries` retries, the image stays `failed` until you [requeue it](troubleshooting.md#retry-failed-ollama-images). Matching and replies continue independently.
 

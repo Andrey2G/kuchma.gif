@@ -5,11 +5,12 @@ namespace Kuchma.Tests;
 public class TelegramTests
 {
     [Theory]
-    [InlineData("sample", "https://t.me/sample/42")]
-    [InlineData(null, "https://t.me/c/123/42")]
-    public void CaptionLinksTheFirstPostInTheSourceChannel(string? username, string link)
+    [InlineData("sample")]
+    [InlineData(null)]
+    public void CaptionLinksTheFirstPostByNumericIdEvenWithAPublicUsername(string? username)
     {
-        var channel = new Channel { id = 123, username = username };
+        const string link = "https://t.me/c/1234567890/42";
+        var channel = new Channel { id = 1234567890, username = username };
         var post = new PendingReply(TelegramClient.MarkedId(channel), 91, 1234, 95.3125, 42, false);
         var (text, entities) = TelegramClient.ReplyCaption(channel, post, "📷 {similarity}% — {first_seen}");
         Assert.Equal($"📷 95.31% — {link}", text);
@@ -27,7 +28,7 @@ public class TelegramTests
             Url: isLink ? "https://example.org" : null);
         var settings = new ReplySettings();
         var (text, entities) = TelegramClient.ReplyCaption(source, post, settings.TemplateFor(post));
-        const string link = "https://t.me/sample/42";
+        const string link = "https://t.me/c/123/42";
         Assert.Equal("Це ж було вже! Перше згадування — тут", text);
         var entity = Assert.IsType<MessageEntityTextUrl>(Assert.Single(entities!));
         Assert.Equal(link, entity.url);

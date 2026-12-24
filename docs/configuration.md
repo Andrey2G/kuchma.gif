@@ -58,7 +58,9 @@ Kuchma checks the captions and media files when `Reply.Enabled` is `true`.
 The example file uses “Рівень кучмізму” in place of “Збіг —” in `Template`. You can customize both captions.
 
 - `{similarity}%` displays the score with a percent sign.
-- `{first_seen}` displays the first matching post’s URL. Use `[тут]({first_seen})` to make **тут** clickable. Basic groups show a message number instead.
+- `{first_seen}` links to the earliest matching post in the chat. Use `[тут]({first_seen})` to make **тут** clickable, or `{first_seen}` alone to show the URL.
+
+For channels and supergroups, captions and the `firstSeen` log field use [Telegram’s numeric message links](https://core.telegram.org/api/links#message-links). For example, chat `-1001234567890` and original message `42` give `https://t.me/c/1234567890/42`. Basic groups show `#42` in captions and `firstSeen=42` in logs.
 
 ## Ollama
 

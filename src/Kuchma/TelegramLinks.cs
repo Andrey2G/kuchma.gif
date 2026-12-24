@@ -5,6 +5,15 @@ namespace Kuchma;
 
 internal sealed partial class TelegramClient
 {
+    internal static string FirstSeenReference(long chatId, int messageId)
+    {
+        // Basic groups have no shareable post link. Channels use the raw MTProto ID.
+        if (chatId >= -ChannelIdOffset)
+            return messageId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+        return FormattableString.Invariant($"https://t.me/c/{-chatId - ChannelIdOffset}/{messageId}");
+    }
+
     internal static string[] ExtractLinks(Message message)
     {
         if ((message.flags & Message.Flags.noforwards) != 0 ||

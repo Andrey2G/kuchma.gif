@@ -55,8 +55,10 @@ internal sealed partial class TelegramClient : IDisposable
     }
 
     // Telegram uses raw positive IDs in MTProto. Configuration uses signed Bot API IDs.
+    internal const long ChannelIdOffset = 1_000_000_000_000L;
+
     internal static long MarkedId(ChatBase chat) =>
-        chat is Channel ? -1_000_000_000_000L - chat.ID : -chat.ID;
+        chat is Channel ? -ChannelIdOffset - chat.ID : -chat.ID;
 
     private static string Prompt(string key)
     {

@@ -79,6 +79,46 @@ public sealed class LoggingTests : IDisposable
     }
 
     [Fact]
+    public async Task FirstSeenLinksToTheOriginalChannelPostInMatchAndReplyLogs()
+    {
+        const long chat = -1001234567890L;
+        const string url = "https://example.org/secret";
+        var settings = new Settings
+        {
+            Telegram = new() { Chats = [chat] },
+            Reply = new() { Enabled = true, Animations = folder.FullName },
+            Storage = new() { Images = folder.FullName }
+        };
+        File.WriteAllBytes(Path.Combine(folder.FullName, "test.gif"), []);
+        using var store = new Store(Path.Combine(folder.FullName, "database.db"));
+        store.BeginChat(chat, "A", 41, false);
+        var source = new WorkerTests.Source();
+        source.Posts[chat] = [
+            new Message { id = 42, message = url },
+            new Message { id = 58, message = url },
+            new Message { id = 91, message = url }
+        ];
+        var original = Log.Logger;
+        using var logger = Options.CreateLogger();
+        Log.Logger = logger;
+        try
+        {
+            var worker = new Worker(settings, store, source);
+            Assert.True(await worker.RunOnceAsync(new Dictionary<long, string> { [chat] = "A" }, default));
+        }
+        finally
+        {
+            Log.Logger = original;
+        }
+
+        var lines = File.ReadAllLines(PathToLog);
+        var entries = lines.Where(line => line.Contains("firstSeen=")).ToList();
+        Assert.Equal(4, entries.Count);
+        Assert.All(entries, line => Assert.Contains("firstSeen=https://t.me/c/1234567890/42 ", line));
+        Assert.DoesNotContain(lines, line => line.Contains(url));
+    }
+
+    [Fact]
     public async Task WorkerAndOllamaReportActivityWithoutLeakingContent()
     {
         var original = Log.Logger;
@@ -125,9 +165,10 @@ public sealed class LoggingTests : IDisposable
         Assert.Contains("Poll completed chats=2 messages=0", text);
         Assert.Contains("messages=2 images=2 links=2 replies=1", text);
         Assert.Contains("checkpoint=2", text);
-        Assert.Contains("Link chat=-1 message=2 match=True", text);
+        Assert.Contains("Link chat=-1 message=2 match=True firstSeen=1 ", text);
         Assert.Contains("Image saved chat=-1 message=2 match=True similarity=100%", text);
         Assert.Contains("Reply sent chat=-1 message=2", text);
+        Assert.Contains("firstSeen=1 action=Normal", text);
         Assert.Contains("action=Shame", text);
         Assert.Contains("Reply suppressed by cooldown chat=-1 message=4", text);
         Assert.DoesNotContain("123456789", text);

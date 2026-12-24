@@ -33,8 +33,8 @@ internal sealed partial class Store
             insert.Transaction = transaction;
             insert.ExecuteNonQuery();
             if (first.HasValue)
-                Log.Information("Link chat={ChatId} message={MessageId} match={Match} firstSeen={FirstSeenId} queued={Queued}",
-                    post.ChatId, post.MessageId, true, first, randomId.HasValue);
+                Log.Information("Link chat={ChatId} message={MessageId} match={Match} firstSeen={FirstSeen:l} queued={Queued}",
+                    post.ChatId, post.MessageId, true, TelegramClient.FirstSeenReference(post.ChatId, first.Value), randomId.HasValue);
             else
                 Log.Debug("New link chat={ChatId} message={MessageId}", post.ChatId, post.MessageId);
         }

@@ -67,8 +67,9 @@ internal sealed class Worker(Settings settings, Store store, ITelegram telegram)
                             continue;
                         }
                         replies++;
-                        Log.Information("Reply sent chat={ChatId} message={MessageId} type={Type} media={Media} firstSeen={FirstSeenId} action={Action}",
-                            chatId, reply.MessageId, reply.IsLink ? "link" : "image", Path.GetFileName(media), reply.FirstSeenId, action);
+                        Log.Information("Reply sent chat={ChatId} message={MessageId} type={Type} media={Media} firstSeen={FirstSeen:l} action={Action}",
+                            chatId, reply.MessageId, reply.IsLink ? "link" : "image", Path.GetFileName(media),
+                            TelegramClient.FirstSeenReference(chatId, reply.FirstSeenId), action);
                     }
                     catch (Exception error) when (!ct.IsCancellationRequested)
                     {
@@ -99,7 +100,7 @@ internal sealed class Worker(Settings settings, Store store, ITelegram telegram)
     private long? SenderId(Message message) => message.from_id switch
     {
         PeerUser { user_id: > 0 } user => user.user_id,
-        PeerChannel { channel_id: > 0 } channel => -1_000_000_000_000L - channel.channel_id,
+        PeerChannel { channel_id: > 0 } channel => -TelegramClient.ChannelIdOffset - channel.channel_id,
         PeerChat { chat_id: > 0 } chat => -chat.chat_id,
         null when (message.flags & (Message.Flags.out_ | Message.Flags.post)) == Message.Flags.out_
             && telegram.UserId > 0 => telegram.UserId,

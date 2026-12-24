@@ -91,12 +91,10 @@ internal sealed partial class TelegramClient
     {
         var score = post.Score.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
         var text = template.Replace("{similarity}", score);
-        // Basic groups have no Telegram message links.
-        if (source is not Channel channel)
+        if (source is not Channel)
             return (FirstSeenLink().Replace(text, $"#{post.FirstSeenId}"), null);
 
-        string path = string.IsNullOrEmpty(channel.username) ? $"c/{channel.ID}" : channel.username;
-        string link = $"https://t.me/{path}/{post.FirstSeenId}";
+        string link = FirstSeenReference(MarkedId(source), post.FirstSeenId);
         var entities = new List<MessageEntity>();
         int shift = 0;
         string caption = FirstSeenLink().Replace(text, match =>

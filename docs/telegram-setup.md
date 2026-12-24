@@ -25,9 +25,38 @@ From the repository root, copy the [example settings](../appsettings.example.jso
 [[ -e appsettings.json ]] || cp appsettings.example.json appsettings.json
 ```
 
-Kuchma uses [Telegram’s signed chat IDs](https://core.telegram.org/api/bots/ids). Each group or channel in `Telegram.Chats` needs a unique negative number.
+### List your chats
+
+If the worker is running, stop it first so it releases `data/kuchma.session`. With both Telegram variables exported, run this command and follow any sign-in prompts.
+
+```bash
+dotnet run --project src/Kuchma -- --list-chats
+```
+
+The command reuses your session and lists active groups and channels, including archived ones. It ignores `Telegram.Chats`, so you can run it before choosing any IDs. It prints names to the terminal only and exits without polling messages or sending replies.
+
+```text
+Chat ID          Type         Name
+-123             Group        Family
+-1001234567890   Supergroup   Friends
+-1000000000042   Channel      News
+```
+
+Copy the **Chat ID** values you want into the existing `Telegram.Chats` array in `appsettings.json`. Keep the minus signs and use each number once.
+
+```json
+{
+  "Telegram": {
+    "Chats": [-1001234567890, -1000000000042]
+  }
+}
+```
+
+**After upgrading a basic group**, run `--list-chats` again, replace the old ID and restart Kuchma. The first poll saves the new chat’s latest message ID and skips earlier posts.
 
 ### From a private supergroup or channel link
+
+If you prefer to calculate the [signed chat ID](https://core.telegram.org/api/bots/ids) manually, use a message link.
 
 1. Right-click a new post in Telegram Desktop and choose **Copy Message Link**.
 2. Take the first number after `/c/`. In `https://t.me/c/1234567890/42`, the raw chat ID is `1234567890`. The final `42` identifies the message. [Links with a topic ID](https://core.telegram.org/api/links#message-links) use the same first number.
@@ -40,20 +69,10 @@ raw_chat_id=1234567890
 echo $(( -(1000000000000 + raw_chat_id) ))
 ```
 
-Put the result in the existing `Telegram.Chats` array in `appsettings.json`.
-
-```json
-{
-  "Telegram": {
-    "Chats": [-1001234567890]
-  }
-}
-```
-
-**After upgrading a basic group**, copy a link from a post sent after the upgrade. Replace the old ID and restart Kuchma. The first poll saves the new chat’s latest message ID and skips earlier posts.
+The result is `-1001234567890`.
 
 ### Other ID formats
 
 - **Basic group** — Negate the raw ID directly. For example, `123` becomes `-123`.
 - **Already signed ID** — Use it unchanged.
-- **Public link** — `https://t.me/name/42` contains a username and message ID. You need the group or channel’s numeric ID to configure Kuchma.
+- **Public link** — `https://t.me/name/42` contains a username and message ID. Use `--list-chats` to find the numeric chat ID.

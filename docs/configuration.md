@@ -17,7 +17,7 @@ dotnet run --project src/Kuchma -- --check
 | Setting | Default | What it controls |
 | --- | --- | --- |
 | `DeviceModel` | `kuchma.gif` | Device name shown in Telegram → Settings → Devices. Must contain text. |
-| `Chats` | Required | Array of unique negative [group or channel IDs](telegram-setup.md#3-configure-chat-ids), such as `[-1001234567890, -123]`. Each chat has its own history. |
+| `Chats` | Required for the worker | Array of unique negative IDs, such as `[-1001234567890, -123]`. [Run `--list-chats`](telegram-setup.md#list-your-chats) to get the IDs before configuring this list. Each chat has its own history. |
 | `IncludeOwnMessages` | `true` | Include your own links and photos. Kuchma skips outgoing GIF and MP4 reply captions to avoid loops. |
 | `PollingIntervalSeconds` | `60` | Seconds between polls, from `1` to `86400`. |
 | `InitialHistoryLimit` | `1000` | Legacy setting. Limits how many messages to read when resuming an interrupted import. Must be at least `0`. New chats always start at the latest message. |
@@ -88,7 +88,7 @@ Kuchma validates these settings even when analysis is off. Matching works indepe
 
 ## Logging
 
-The example sets `Logging.Console` to `false`, so `--login`, `--once` and `--run` log to the file only. Sign-in prompts and output from `--check` and `--verify` still appear in the terminal.
+The example sets `Logging.Console` to `false`, so `--login`, `--once` and `--run` log to the file only. Sign-in prompts and output from `--list-chats`, `--check` and `--verify` still appear in the terminal.
 
 | Setting | Default | What it controls |
 | --- | --- | --- |

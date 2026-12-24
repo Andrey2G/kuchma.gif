@@ -12,7 +12,18 @@ internal sealed partial class TelegramClient : IDisposable
     private readonly Dictionary<long, ChatBase> chats = [];
     public long UserId => client.UserId;
 
-    public TelegramClient(int apiId, string apiHash, string? phone, string sessionPath, string deviceModel)
+    public static TelegramClient FromEnvironment(TelegramSettings settings)
+    {
+        var apiHash = Environment.GetEnvironmentVariable("TELEGRAM_API_HASH");
+        if (!int.TryParse(Environment.GetEnvironmentVariable("TELEGRAM_API_ID"), out var apiId)
+            || apiId <= 0 || string.IsNullOrWhiteSpace(apiHash))
+            throw new SetupException("Set TELEGRAM_API_ID and TELEGRAM_API_HASH before signing in.");
+
+        return new TelegramClient(apiId, apiHash, Environment.GetEnvironmentVariable("TELEGRAM_PHONE"),
+            "data/kuchma.session", settings.DeviceModel);
+    }
+
+    private TelegramClient(int apiId, string apiHash, string? phone, string sessionPath, string deviceModel)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(sessionPath))!);
         Helpers.Log = (_, _) => { }; // Keep MTProto diagnostics and account details out of worker logs.
@@ -33,24 +44,55 @@ internal sealed partial class TelegramClient : IDisposable
     public Task LoginAsync(CancellationToken ct) =>
         AwaitTelegram(client.LoginUserIfNeeded(reloginOnFailedResume: false), ct);
 
-    public async Task<IReadOnlyDictionary<long, string>> ResolveAsync(long[] chatIds, CancellationToken ct)
+    public async Task<IReadOnlyDictionary<long, ChatBase>> GetChatsAsync(CancellationToken ct) =>
+        ActiveChats(await AwaitTelegram(client.Messages_GetAllDialogs(), ct));
+
+    internal static IReadOnlyDictionary<long, ChatBase> ActiveChats(Messages_Dialogs dialogs)
     {
-        var dialogs = await AwaitTelegram(client.Messages_GetAllDialogs(), ct);
-        chats.Clear();
+        var result = new Dictionary<long, ChatBase>();
         foreach (var dialog in dialogs.dialogs.OfType<Dialog>())
         {
             if (dialog.peer is not (PeerChat or PeerChannel) ||
                 !dialogs.chats.TryGetValue(dialog.peer.ID, out var chat) || !chat.IsActive)
                 continue;
 
-            long id = MarkedId(chat);
-            if (chatIds.Contains(id))
-                chats[id] = chat;
+            // A group upgraded to a supergroup can leave its old dialog behind.
+            if ((dialog.peer, chat) is (PeerChat, Chat { migrated_to: null }) or (PeerChannel, Channel))
+                result[MarkedId(chat)] = chat;
         }
+        return result;
+    }
+
+    internal static void WriteChatList(TextWriter output, IReadOnlyDictionary<long, ChatBase> available)
+    {
+        if (available.Count == 0)
+        {
+            output.WriteLine("No active Telegram groups or channels found.");
+            return;
+        }
+
+        output.WriteLine($"{"Chat ID",-16} {"Type",-12} Name");
+        foreach (var (id, chat) in available.OrderBy(p => p.Value.Title, StringComparer.OrdinalIgnoreCase).ThenBy(p => p.Key))
+        {
+            var type = chat is Chat ? "Group" : chat.IsChannel ? "Channel" : "Supergroup";
+            // Keep each Telegram title on one row and strip terminal control characters.
+            var title = string.Concat(chat.Title.ReplaceLineEndings(" ").Select(c => char.IsControl(c) ? ' ' : c));
+            output.WriteLine(FormattableString.Invariant($"{id,-16} {type,-12} {title}"));
+        }
+    }
+
+    public async Task<IReadOnlyDictionary<long, string>> ResolveAsync(long[] chatIds, CancellationToken ct)
+    {
+        var available = await GetChatsAsync(ct);
+        chats.Clear();
+        foreach (long id in chatIds)
+            if (available.TryGetValue(id, out var chat))
+                chats[id] = chat;
 
         var missing = chatIds.Except(chats.Keys).ToArray();
         if (missing.Length > 0)
-            throw new SetupException($"No active Telegram dialog found for {string.Join(", ", missing)}.");
+            throw new SetupException($"No active Telegram dialog found for {string.Join(", ", missing)}. " +
+                "Run --list-chats to check the IDs in Telegram.Chats.");
         return chats.ToDictionary(pair => pair.Key, pair => pair.Value.Title);
     }
 

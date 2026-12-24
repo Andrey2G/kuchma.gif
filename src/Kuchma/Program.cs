@@ -9,11 +9,22 @@ bool logging = false;
 try
 {
     var mode = args.FirstOrDefault() ?? "--run";
-    if (args.Length > 2 || mode is not ("--check" or "--verify" or "--login" or "--once" or "--run"))
-        throw new ArgumentException("Usage: Kuchma [--check|--verify|--login|--once|--run] [settings.json]");
+    if (args.Length > 2 || mode is not ("--check" or "--verify" or "--list-chats" or "--login" or "--once" or "--run"))
+        throw new ArgumentException("Usage: Kuchma [--check|--verify|--list-chats|--login|--once|--run] [settings.json]");
 
     var path = Path.GetFullPath(args.ElementAtOrDefault(1) ?? "appsettings.json");
     Directory.SetCurrentDirectory(Path.GetDirectoryName(path)!);
+    if (mode == "--list-chats")
+    {
+        // Discovery works before the worker is configured. Keep the chat list out of Serilog.
+        var options = args.Length == 1 && !File.Exists(path) ? new TelegramSettings() : Settings.Read(path).Telegram;
+        options.ValidateDeviceModel();
+        using var telegram = TelegramClient.FromEnvironment(options);
+        await telegram.LoginAsync(default);
+        TelegramClient.WriteChatList(Console.Out, await telegram.GetChatsAsync(default));
+        return 0;
+    }
+
     var settings = Settings.Read(path);
     // Keep diagnostic commands read-only. During a normal start, log validation failures too.
     if (mode is not ("--check" or "--verify"))

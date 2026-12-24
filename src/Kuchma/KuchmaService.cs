@@ -29,13 +29,7 @@ internal sealed class KuchmaService(Settings settings, string mode, IHostApplica
 
     private async Task RunAsync(CancellationToken ct)
     {
-        var apiHash = Environment.GetEnvironmentVariable("TELEGRAM_API_HASH");
-        if (!int.TryParse(Environment.GetEnvironmentVariable("TELEGRAM_API_ID"), out var apiId)
-            || apiId <= 0 || string.IsNullOrWhiteSpace(apiHash))
-            throw new SetupException("Set TELEGRAM_API_ID and TELEGRAM_API_HASH before signing in.");
-
-        using var telegram = new TelegramClient(apiId, apiHash,
-            Environment.GetEnvironmentVariable("TELEGRAM_PHONE"), "data/kuchma.session", settings.Telegram.DeviceModel);
+        using var telegram = TelegramClient.FromEnvironment(settings.Telegram);
         await telegram.LoginAsync(ct);
         var chats = await telegram.ResolveAsync(settings.Telegram.Chats, ct);
         Log.Information("Telegram connected. Resolved {ChatCount} chats.", chats.Count);

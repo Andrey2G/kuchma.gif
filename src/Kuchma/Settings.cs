@@ -27,8 +27,7 @@ internal sealed record Settings
     public void Validate()
     {
         Logging.Validate();
-        if (string.IsNullOrWhiteSpace(Telegram.DeviceModel))
-            throw new InvalidDataException("Telegram.DeviceModel cannot be blank.");
+        Telegram.ValidateDeviceModel();
         if (Telegram.Chats.Length == 0 || Telegram.Chats.Any(id => id >= 0 || id == long.MinValue)
             || Telegram.Chats.Distinct().Count() != Telegram.Chats.Length)
             throw new InvalidDataException("Telegram.Chats requires unique negative group or channel IDs.");
@@ -58,6 +57,12 @@ internal sealed record TelegramSettings
     public int PollingIntervalSeconds { get; init; } = 60;
     // Only used to resume an interrupted history import from an older release.
     public int InitialHistoryLimit { get; init; } = 1000;
+
+    public void ValidateDeviceModel()
+    {
+        if (string.IsNullOrWhiteSpace(DeviceModel))
+            throw new InvalidDataException("Telegram.DeviceModel cannot be blank.");
+    }
 }
 
 internal sealed record MatchingSettings

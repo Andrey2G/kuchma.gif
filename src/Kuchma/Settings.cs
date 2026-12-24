@@ -42,14 +42,7 @@ internal sealed record Settings
             throw new InvalidDataException("Check storage paths and retention.");
         if (Video.Enabled) Video.Validate();
         if (Reply.Enabled) Reply.Validate();
-        if (Ollama.MaxRetries < 0)
-            throw new InvalidDataException("Ollama.MaxRetries cannot be negative.");
-        if (!Uri.TryCreate(Ollama.Endpoint, UriKind.Absolute, out var endpoint)
-            || endpoint.Scheme is not ("http" or "https") || string.IsNullOrWhiteSpace(Ollama.Model)
-            || Ollama.MaxTokens <= 0 || Ollama.ContextLength <= Ollama.MaxTokens
-            || Ollama.MaxImageDimension is < 1 or > 8192 || Ollama.Temperature < 0
-            || !Regex.IsMatch(Ollama.KeepAlive, @"^[1-9][0-9]{0,4}[smh]\z"))
-            throw new InvalidDataException("Check Ollama settings. Use a finite timeout such as 5m.");
+        Ollama.Validate();
     }
 }
 
@@ -129,6 +122,27 @@ internal sealed record OllamaSettings
     public int MaxImageDimension { get; init; } = 1024;
     public string KeepAlive { get; init; } = "5m";
     public bool UnloadAfterProcessing { get; init; } = true;
+
+    public void Validate()
+    {
+        if (MaxRetries < 0)
+            throw new InvalidDataException("Ollama.MaxRetries cannot be negative.");
+        if (!Uri.TryCreate(Endpoint, UriKind.Absolute, out var endpoint) || endpoint.Scheme is not ("http" or "https"))
+            throw new InvalidDataException("Ollama.Endpoint must be an absolute HTTP or HTTPS URL.");
+        if (string.IsNullOrWhiteSpace(Model))
+            throw new InvalidDataException("Ollama.Model cannot be blank.");
+        if (MaxTokens <= 0)
+            throw new InvalidDataException("Ollama.MaxTokens must be greater than zero.");
+        if (ContextLength <= MaxTokens)
+            throw new InvalidDataException(
+                $"Ollama.ContextLength ({ContextLength}) must be greater than Ollama.MaxTokens ({MaxTokens}).");
+        if (MaxImageDimension is < 1 or > 8192)
+            throw new InvalidDataException("Ollama.MaxImageDimension must be between 1 and 8192 pixels.");
+        if (Temperature < 0)
+            throw new InvalidDataException("Ollama.Temperature cannot be negative.");
+        if (!Regex.IsMatch(KeepAlive, @"^[1-9][0-9]{0,4}[smh]\z"))
+            throw new InvalidDataException("Ollama.KeepAlive must be 1 to 99999 followed by s, m or h, for example 5m.");
+    }
 }
 
 internal sealed record StorageSettings

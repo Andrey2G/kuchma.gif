@@ -14,6 +14,7 @@ The [example settings](../appsettings.example.json) send application logs to `lo
 | A video arrives instead of the first GIF | Dry-run posts count toward the total. Try a fresh URL twice in the same chat. |
 | Exact matches still show a percentage | Remove `{similarity}%` from `Reply.ExactTemplate`. If only the old `Reply.LinkTemplate` is set, Kuchma uses it for all exact matches. |
 | A match appears in the log but no reply is sent | Dry-run matches stay silent after enabling replies. For new matches, check `Reply.Enabled`, posting permissions and [reply assets](QUICKSTART.md#replies). Channel posts need comments enabled. `Reply suppressed by cooldown` means this sender already received a warning for that content. |
+| `Ollama.ContextLength (4096) must be greater than Ollama.MaxTokens (4096).` | Raise `ContextLength` or lower `MaxTokens` to leave room for the image and prompt. For example, use `8192` and `4096` respectively, then run [`--check`](#offline-checks). |
 | Ollama stays idle | [Check the endpoint and model](QUICKSTART.md#image-descriptions-with-ollama). Test with a new photo after enabling analysis. Identical files in the same chat reuse saved descriptions. |
 | `Ollama analysis failed` | Check the failure stage and [requeue the image](#retry-failed-ollama-images) after correcting the problem. |
 

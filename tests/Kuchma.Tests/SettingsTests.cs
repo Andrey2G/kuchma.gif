@@ -79,12 +79,37 @@ public class SettingsTests
                 (Valid with { Telegram = new() { Chats = chats } }).Validate());
     }
 
-    [Fact]
-    public void OllamaAllowsZeroRetriesButRejectsNegativeValues()
+    [Theory]
+    [InlineData(2048)]
+    [InlineData(4096)]
+    public void OllamaReportsBothValuesWhenContextIsTooSmall(int contextLength)
     {
-        (Valid with { Ollama = new() { MaxRetries = 0 } }).Validate();
-        Assert.Throws<InvalidDataException>(() =>
-            (Valid with { Ollama = new() { MaxRetries = -1 } }).Validate());
+        var settings = Valid with { Ollama = new() { ContextLength = contextLength, MaxTokens = 4096 } };
+        var error = Assert.Throws<InvalidDataException>(settings.Validate);
+        Assert.Equal($"Ollama.ContextLength ({contextLength}) must be greater than Ollama.MaxTokens (4096).", error.Message);
+    }
+
+    [Fact]
+    public void OllamaAllowsLargerContextAndZeroRetries() =>
+        (Valid with { Ollama = new() { ContextLength = 8192, MaxTokens = 4096, MaxRetries = 0 } }).Validate();
+
+    [Theory]
+    [InlineData("""{"Endpoint":"ftp://private.example"}""", "Endpoint")]
+    [InlineData("""{"Endpoint":"private.example"}""", "Endpoint")]
+    [InlineData("""{"Model":" "}""", "Model")]
+    [InlineData("""{"MaxTokens":0}""", "MaxTokens")]
+    [InlineData("""{"MaxRetries":-1}""", "MaxRetries")]
+    [InlineData("""{"MaxImageDimension":0}""", "MaxImageDimension")]
+    [InlineData("""{"MaxImageDimension":8193}""", "MaxImageDimension")]
+    [InlineData("""{"Temperature":-1}""", "Temperature")]
+    [InlineData("""{"KeepAlive":"0m"}""", "KeepAlive")]
+    public void OllamaNamesTheInvalidSetting(string json, string setting)
+    {
+        var settings = Valid with { Ollama = System.Text.Json.JsonSerializer.Deserialize<OllamaSettings>(json)! };
+        var error = Assert.Throws<InvalidDataException>(settings.Validate);
+        Assert.Contains($"Ollama.{setting}", error.Message);
+        Assert.DoesNotContain("private.example", error.Message);
+        if (setting != "KeepAlive") Assert.DoesNotContain("5m", error.Message);
     }
 
     [Fact]

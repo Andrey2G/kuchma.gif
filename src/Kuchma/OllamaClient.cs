@@ -10,7 +10,8 @@ using SkiaSharp;
 
 namespace Kuchma;
 
-internal record AnalysisItem(long Id, long ChatId, string Path, byte[] Sha256, long Failures = 0, bool IsVideo = false);
+internal record AnalysisItem(long Id, long ChatId, string Path, byte[] Sha256, long Failures = 0,
+    bool IsVideo = false, bool AfterRepetition = false);
 internal record ImageDescription(
     [property: JsonPropertyName("description")] string Description,
     [property: JsonPropertyName("extracted_text")] string ExtractedText);
@@ -165,7 +166,7 @@ internal sealed class OllamaClient(HttpClient http, OllamaSettings settings)
         var message = new
         {
             role = "user",
-            content = OllamaText.Prompt(item.IsVideo, item.Failures > 0),
+            content = OllamaText.Prompt(item.IsVideo, item.AfterRepetition),
             images = new[] { PrepareImage(item.Path) }
         };
         diagnostics.Stage = "request";
@@ -208,7 +209,7 @@ internal sealed class OllamaClient(HttpClient http, OllamaSettings settings)
         catch (JsonException)
         {
             // A loop can exhaust the token budget before the model closes the JSON string.
-            if (OllamaText.HasLoop(content)) diagnostics.Issue = "repetitive-output";
+            if (OllamaText.HasLoop(content)) diagnostics.Issue = OllamaText.RepetitionIssue;
             throw;
         }
         diagnostics.Stage = "validation";
@@ -220,7 +221,7 @@ internal sealed class OllamaClient(HttpClient http, OllamaSettings settings)
         var text = OllamaText.DeduplicateParts(result.ExtractedText);
         if (OllamaText.HasLoop(result.Description) || OllamaText.HasLoop(text))
         {
-            diagnostics.Issue = "repetitive-output";
+            diagnostics.Issue = OllamaText.RepetitionIssue;
             throw new InvalidDataException();
         }
         return result with { ExtractedText = OllamaText.Clean(text) };

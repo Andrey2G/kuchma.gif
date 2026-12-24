@@ -73,6 +73,38 @@ public sealed class AnalysisRetryStoreTests : IDisposable
     }
 
     [Fact]
+    public void OnlyRepetitiveOutputUsesTheShortPromptAcrossRestartsAndManualRetries()
+    {
+        const string loop = "stage=model-json reason=JsonException issue=repetitive-output doneReason=length";
+        using (var store = new Store(Database))
+        {
+            Add(store, -1, 42);
+            Add(store, -1, 43, 2);
+            var batch = store.PendingAnalysis(Options);
+            Assert.All(batch, item => Assert.False(item.AfterRepetition));
+            store.FailAnalysis(batch[0], loop, 1);
+            store.FailAnalysis(batch[1], "stage=request reason=HttpRequestException", 1);
+        }
+
+        using (var store = new Store(Database))
+        {
+            var batch = store.PendingAnalysis(Options);
+            Assert.True(batch[0].AfterRepetition);
+            Assert.False(batch[1].AfterRepetition);
+            store.FailAnalysis(batch[0], loop, 1);
+            Assert.Equal((1, 0), store.RetryFailed(Options, batch[0].Id));
+        }
+
+        using var reopened = new Store(Database);
+        var retry = reopened.PendingAnalysis(Options);
+        Assert.Equal(0, retry[0].Failures);
+        Assert.True(retry[0].AfterRepetition);
+        Assert.False(retry[1].AfterRepetition);
+        reopened.CompleteAnalysis(retry[0], new("A banknote.", "500 EURO"));
+        Assert.Equal(("done", 0L, (string?)null), State(retry[0].Id));
+    }
+
+    [Fact]
     public void SharedRequestCountsEachCopySeparatelyAndRetryByIdResetsOnlyThatRow()
     {
         using var store = new Store(Database);

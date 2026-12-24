@@ -2,6 +2,8 @@ namespace Kuchma;
 
 internal sealed partial class Store
 {
+    private const string RepetitionMarker = "issue=" + OllamaText.RepetitionIssue;
+
     public List<AnalysisItem> PendingAnalysis(Settings settings)
     {
         var pending = new List<AnalysisItem>();
@@ -27,12 +29,13 @@ internal sealed partial class Store
 
             // Send identical bytes once. Completing the item updates every pending copy.
             using var select = Command("""
-                SELECT id, file_path, sha256, message_id, analysis_failures, image_id IS NOT NULL
+                SELECT id, file_path, sha256, message_id, analysis_failures, image_id IS NOT NULL,
+                       instr(COALESCE(analysis_last_error, ''), $repetition) > 0
                 FROM images LEFT JOIN videos ON image_id=images.id
                 WHERE chat_id=$chat AND analysis_status='pending' AND file_path IS NOT NULL
                   AND ($videos OR image_id IS NULL)
                 ORDER BY id
-                """, ("$chat", chat), ("$videos", videos));
+                """, ("$chat", chat), ("$videos", videos), ("$repetition", RepetitionMarker));
             using var rows = select.ExecuteReader();
             var queued = new HashSet<string>();
             while (rows.Read())
@@ -40,7 +43,7 @@ internal sealed partial class Store
                 var path = ImagePath(settings.Storage.Images, chat, rows.GetInt32(3), rows.GetString(1));
                 var sha = (byte[])rows[2];
                 if (File.Exists(path) && queued.Add(Convert.ToHexString(sha)))
-                    pending.Add(new(rows.GetInt64(0), chat, path, sha, rows.GetInt64(4), rows.GetBoolean(5)));
+                    pending.Add(new(rows.GetInt64(0), chat, path, sha, rows.GetInt64(4), rows.GetBoolean(5), rows.GetBoolean(6)));
             }
         }
         return pending;
@@ -92,10 +95,12 @@ internal sealed partial class Store
 
             foreach (var id in ids)
             {
+                // Reset the attempt budget but remember when the detailed prompt caused a loop.
                 using var update = Command("""
-                    UPDATE images SET analysis_status='pending', analysis_failures=0, analysis_last_error=NULL
+                    UPDATE images SET analysis_status='pending', analysis_failures=0,
+                        analysis_last_error=CASE WHEN instr(analysis_last_error, $repetition) > 0 THEN $repetition END
                     WHERE id=$id AND analysis_status='failed'
-                    """, ("$id", id));
+                    """, ("$id", id), ("$repetition", RepetitionMarker));
                 update.Transaction = transaction;
                 queued += update.ExecuteNonQuery();
             }

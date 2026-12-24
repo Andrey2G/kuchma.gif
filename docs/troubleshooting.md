@@ -27,7 +27,7 @@ The [example settings](../appsettings.example.json) send application logs to `lo
 | `stage=response-json` | Kuchma could not read the Ollama API response or find the message content. |
 | `stage=model-json` | The model’s answer could not be parsed as the expected JSON. `jsonLine` and `jsonByte` locate the error. |
 | `doneReason=length` | Generation hit a limit. Compare generated `tokens` with `maxTokens`. Ollama also reports input tokens as `promptTokens` when available. |
-| `issue=repetitive-output` | A short sequence repeats at least six times in a row over at least 48 characters. Kuchma removes duplicate part codes from complete answers first. Remaining loops and incomplete JSON follow the normal retry limit. |
+| `issue=repetitive-output` | A short sequence repeats at least six times in a row over at least 48 characters. On the next attempt, Kuchma asks for just the most important phrase or value, up to 80 characters. The normal retry limit still applies. |
 | `responseBytes` | UTF-8 size of the full Ollama response text, including its metadata. |
 | `contentBytes`, `contentChars` | Size of the model’s answer inside `message.content`, in UTF-8 bytes and UTF-16 code units respectively. |
 | `stage=validation` | The JSON was readable but a required field was missing, invalid or repetitive. Check `issue`. |
@@ -44,7 +44,7 @@ To requeue **all failed images** in the configured chats, omit the ID.
 dotnet run --project src/Kuchma -- --retry-failed
 ```
 
-The command resets the selected failures in SQLite. It leaves Telegram replies and checkpoints alone. The worker processes the images on its next poll with Ollama enabled. Retry before `Storage.RetentionDays` expires. If the file is gone, the command reports it under `missingFiles` and leaves the row failed.
+The command resets the retry count in SQLite. If the last answer looped, the worker remembers to use the shorter prompt. Telegram replies and checkpoints stay unchanged. The worker processes the images on its next poll with Ollama enabled. Retry before `Storage.RetentionDays` expires. If the file is gone, the command reports it under `missingFiles` and leaves the row failed.
 
 ### Inspect successful JSON
 

@@ -5,9 +5,10 @@ namespace Kuchma;
 
 internal sealed partial class Store
 {
-    internal static string ImagePath(string root, long chat, int message, string relative)
+    internal static string ImagePath(string root, long chat, int message, string relative, bool video = false)
     {
-        if (!Regex.IsMatch(relative, $@"\A{chat}/{message}\.(jpg|jpeg|png|webp|bmp)\z"))
+        string formats = video ? "mp4|mov|mkv|webm|avi" : "jpg|jpeg|png|webp|bmp";
+        if (!Regex.IsMatch(relative, $@"\A{chat}/{message}\.({formats})\z"))
             throw new InvalidDataException("Unexpected image path in database.");
 
         string directory = Path.Combine(root, chat.ToString());
@@ -20,18 +21,20 @@ internal sealed partial class Store
     {
         if (settings.RetentionDays == 0) return;
         using var query = Command("""
-            SELECT id, chat_id, message_id, file_path FROM images
+            SELECT id, chat_id, message_id, file_path, original_path FROM images LEFT JOIN videos ON image_id=images.id
             WHERE file_path IS NOT NULL AND downloaded_at < $cutoff
                 AND analysis_status <> 'pending' AND reply_status <> 'pending'
             """, ("$cutoff", now.AddDays(-settings.RetentionDays).ToString("yyyy-MM-dd HH:mm:ss",
                 System.Globalization.CultureInfo.InvariantCulture)));
-        var expired = new List<(long Id, string Path)>();
+        var expired = new List<(long Id, string Path, string? Original)>();
         using (var rows = query.ExecuteReader())
         {
             while (rows.Read())
             {
                 var path = ImagePath(settings.Images, rows.GetInt64(1), rows.GetInt32(2), rows.GetString(3));
-                expired.Add((rows.GetInt64(0), path));
+                var original = rows.IsDBNull(4) ? null :
+                    ImagePath(settings.Images, rows.GetInt64(1), rows.GetInt32(2), rows.GetString(4), video: true);
+                expired.Add((rows.GetInt64(0), path, original));
             }
         }
         int removed = 0;
@@ -47,6 +50,13 @@ internal sealed partial class Store
                     """, ("$id", item.Id));
                 update.Transaction = transaction;
                 if (update.ExecuteNonQuery() == 0) continue;
+                if (item.Original != null)
+                {
+                    File.Delete(item.Original);
+                    using var clear = Command("UPDATE videos SET original_path=NULL WHERE image_id=$id", ("$id", item.Id));
+                    clear.Transaction = transaction;
+                    clear.ExecuteNonQuery();
+                }
                 File.Delete(item.Path);
                 transaction.Commit();
                 removed++;

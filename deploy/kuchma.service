@@ -1,5 +1,5 @@
 [Unit]
-Description=Kuchma Telegram image matching
+Description=Kuchma Telegram media and link matching
 
 [Service]
 Type=exec

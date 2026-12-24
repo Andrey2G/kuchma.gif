@@ -8,6 +8,7 @@ internal sealed record Settings
 {
     public TelegramSettings Telegram { get; init; } = new();
     public MatchingSettings Matching { get; init; } = new();
+    public VideoSettings Video { get; init; } = new();
     public ReplySettings Reply { get; init; } = new();
     public OllamaSettings Ollama { get; init; } = new();
     public StorageSettings Storage { get; init; } = new();
@@ -39,6 +40,7 @@ internal sealed record Settings
         if (Storage.RetentionDays is < 0 or > 365000 || string.IsNullOrWhiteSpace(Storage.Database)
             || string.IsNullOrWhiteSpace(Storage.Images))
             throw new InvalidDataException("Check storage paths and retention.");
+        if (Video.Enabled) Video.Validate();
         if (Reply.Enabled) Reply.Validate();
         if (Ollama.MaxRetries < 0)
             throw new InvalidDataException("Ollama.MaxRetries cannot be negative.");
@@ -71,6 +73,47 @@ internal sealed record MatchingSettings
 {
     public double SimilarityThreshold { get; init; } = 95;
     public int MinimumQuality { get; init; } = 50;
+}
+
+internal sealed record VideoSettings
+{
+    public bool Enabled { get; init; }
+    public string FfmpegPath { get; init; } = "ffmpeg";
+    public string FfprobePath { get; init; } = "ffprobe";
+    public int MaxFileSizeMB { get; init; } = 100;
+    public int MaxDurationSeconds { get; init; } = 300;
+    public int SampleFrames { get; init; } = 10;
+    public double SimilarityThreshold { get; init; } = 90;
+    public bool AnalyzeWithOllama { get; init; } = true;
+    public bool KeepOriginal { get; init; }
+
+    public void Validate()
+    {
+        if (MaxFileSizeMB < 1 || MaxDurationSeconds < 1 || SampleFrames is < 3 or > 30 ||
+            !double.IsFinite(SimilarityThreshold) || SimilarityThreshold is <= 0 or > 100)
+            throw new InvalidDataException("Check Video size, duration, SampleFrames (3–30) and similarity threshold.");
+        CheckTool(FfmpegPath, nameof(FfmpegPath));
+        CheckTool(FfprobePath, nameof(FfprobePath));
+    }
+
+    private static void CheckTool(string path, string setting)
+    {
+        if (!string.IsNullOrWhiteSpace(path))
+        {
+            var directories = Path.GetDirectoryName(path) is { Length: > 0 }
+                ? new[] { "" }
+                : (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries);
+            foreach (var directory in directories)
+            {
+                var file = Path.Combine(directory, path);
+                if (OperatingSystem.IsWindows() && !Path.HasExtension(file)) file += ".exe";
+                if (File.Exists(file) && (OperatingSystem.IsWindows() || (File.GetUnixFileMode(file) &
+                    (UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute)) != 0))
+                    return;
+            }
+        }
+        throw new InvalidDataException($"Video.{setting} must name an executable on PATH or point to its location.");
+    }
 }
 
 internal sealed record OllamaSettings

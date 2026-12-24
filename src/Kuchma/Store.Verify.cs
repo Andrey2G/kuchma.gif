@@ -22,9 +22,14 @@ internal sealed partial class Store
             while (chats.Read())
                 Console.WriteLine($"Chat {chats.GetInt64(0)}: checkpoint={chats.GetInt32(1)} boundary={chats.GetInt32(2)}");
 
-        query.CommandText = """
-            SELECT chat_id, message_id, file_path, sha256, pdq_hash, pdq_quality
-            FROM images WHERE file_path IS NOT NULL ORDER BY id
+        // --verify also supports read-only backups created before video processing.
+        query.CommandText = "SELECT 1 FROM sqlite_master WHERE type='table' AND name='videos'";
+        var videos = query.ExecuteScalar() != null ? "videos" :
+            "(SELECT NULL AS image_id, NULL AS preview_sha256, NULL AS original_path)";
+        query.CommandText = $"""
+            SELECT chat_id, message_id, file_path, COALESCE(preview_sha256, sha256), pdq_hash, pdq_quality,
+                   original_path, sha256
+            FROM images LEFT JOIN {videos} ON image_id=images.id WHERE file_path IS NOT NULL ORDER BY id
             """;
         using var images = query.ExecuteReader();
         int checkedFiles = 0;
@@ -35,9 +40,16 @@ internal sealed partial class Store
             if (!actual.Sha256.SequenceEqual((byte[])images[3]) ||
                 !actual.Pdq.SequenceEqual((byte[])images[4]) || actual.Quality != images.GetInt32(5))
                 throw new InvalidDataException($"Fingerprint mismatch for {images.GetString(2)}.");
+            if (!images.IsDBNull(6))
+            {
+                var original = ImagePath(settings.Images, images.GetInt64(0), images.GetInt32(1), images.GetString(6), video: true);
+                using var input = File.OpenRead(original);
+                if (!System.Security.Cryptography.SHA256.HashData(input).SequenceEqual((byte[])images[7]))
+                    throw new InvalidDataException($"Fingerprint mismatch for {images.GetString(6)}.");
+            }
             checkedFiles++;
         }
-        Console.WriteLine($"SQLite OK. Verified {checkedFiles} retained images.");
+        Console.WriteLine($"SQLite OK. Verified {checkedFiles} retained images and video previews.");
         return checkedFiles;
     }
 }

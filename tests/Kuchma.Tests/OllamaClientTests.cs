@@ -90,6 +90,17 @@ public sealed class OllamaClientTests : IDisposable
     }
 
     [Fact]
+    public async Task SendsOneChronologicalPreviewPerVideo()
+    {
+        await new OllamaClient(http, settings).ProcessBatchAsync(
+            [Item(1) with { IsVideo = true }], (_, _) => { }, UnexpectedFailure, default);
+        var message = Assert.Single(server.Requests, r => r.Path == "/api/chat").Body.GetProperty("messages")[0];
+        Assert.Contains("video frames in time order", message.GetProperty("content").GetString());
+        Assert.Equal(1, message.GetProperty("images").GetArrayLength());
+        AssertUnloaded();
+    }
+
+    [Fact]
     public async Task ReportsEachFailureOnceWithSafeDiagnosticsAndContinues()
     {
         server.Respond = n => n switch

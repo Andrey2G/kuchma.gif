@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Security.Cryptography;
 using Serilog;
 using TL;
 
@@ -18,7 +19,7 @@ internal sealed class Worker(Settings settings, Store store, ITelegram telegram)
     public async Task<bool> RunOnceAsync(IReadOnlyDictionary<long, string> chats, CancellationToken ct)
     {
         var timer = Stopwatch.StartNew();
-        int messages = 0, images = 0, links = 0, replies = 0;
+        int messages = 0, images = 0, videos = 0, links = 0, replies = 0;
         bool success = true;
         foreach (var (chatId, title) in chats)
         {
@@ -30,6 +31,7 @@ internal sealed class Worker(Settings settings, Store store, ITelegram telegram)
                     var counts = await ProcessAsync(chatId, message, history, ct);
                     messages++;
                     images += counts.Images;
+                    videos += counts.Videos;
                     links += counts.Links;
                     Log.Debug("Processed chat={ChatId} checkpoint={MessageId} history={History}", chatId, message.ID, history);
                 }, ct);
@@ -68,7 +70,7 @@ internal sealed class Worker(Settings settings, Store store, ITelegram telegram)
                         }
                         replies++;
                         Log.Information("Reply sent chat={ChatId} message={MessageId} type={Type} media={Media} firstSeen={FirstSeen:l} action={Action}",
-                            chatId, reply.MessageId, reply.IsLink ? "link" : "image", Path.GetFileName(media),
+                            chatId, reply.MessageId, reply.Kind, Path.GetFileName(media),
                             TelegramClient.FirstSeenReference(chatId, reply.FirstSeenId), action);
                     }
                     catch (Exception error) when (!ct.IsCancellationRequested)
@@ -81,8 +83,8 @@ internal sealed class Worker(Settings settings, Store store, ITelegram telegram)
                 }
             }
         }
-        Log.Information("Poll {Outcome} chats={Chats} messages={Messages} images={Images} links={Links} replies={Replies} elapsed={ElapsedMs} ms",
-            success ? "completed" : "completed with errors", chats.Count, messages, images, links, replies, timer.ElapsedMilliseconds);
+        Log.Information("Poll {Outcome} chats={Chats} messages={Messages} images={Images} links={Links} replies={Replies} videos={Videos} elapsed={ElapsedMs} ms",
+            success ? "completed" : "completed with errors", chats.Count, messages, images, links, replies, videos, timer.ElapsedMilliseconds);
         return success;
     }
 
@@ -107,7 +109,7 @@ internal sealed class Worker(Settings settings, Store store, ITelegram telegram)
         _ => null
     };
 
-    private async Task<(int Images, int Links)> ProcessAsync(long chatId, MessageBase record, bool history, CancellationToken ct)
+    private async Task<(int Images, int Links, int Videos)> ProcessAsync(long chatId, MessageBase record, bool history, CancellationToken ct)
     {
         if (record is not Message message || SkipOwnMessage(message))
         {
@@ -119,18 +121,27 @@ internal sealed class Worker(Settings settings, Store store, ITelegram telegram)
         long? albumId = message.grouped_id == 0 ? null : message.grouped_id;
         bool allowReply = settings.Reply.Enabled && !history;
         long? sender = allowReply && settings.Reply.CooldownMinutes > 0 ? SenderId(message) : null;
+        var post = new Post(chatId, message.id, albumId, message.date) { SenderId = sender };
         void SaveText()
         {
             if (links.Length == 0)
                 store.Advance(chatId, message.id);
             else
-                store.RecordLinks(new Post(chatId, message.id, albumId, message.date) { SenderId = sender }, links, allowReply);
+                store.RecordLinks(post, links, allowReply);
+        }
+
+        if (settings.Video.Enabled && TelegramClient.VideoExtension(message) is { } videoExtension)
+        {
+            if (await ProcessVideoAsync(post, message, videoExtension, links, allowReply, ct))
+                return (0, links.Length, 1);
+            SaveText();
+            return (0, links.Length, 0);
         }
 
         if (!TelegramClient.IsImage(message))
         {
             SaveText();
-            return (0, links.Length);
+            return (0, links.Length, 0);
         }
 
         var timer = Stopwatch.StartNew();
@@ -159,7 +170,7 @@ internal sealed class Worker(Settings settings, Store store, ITelegram telegram)
             {
                 Log.Warning("Skipping invalid or unsupported image chat={ChatId} message={MessageId}", chatId, message.id);
                 SaveText();
-                return (0, links.Length);
+                return (0, links.Length, 0);
             }
             File.Move(temp, path, overwrite: true);
             var image = new ImagePost(chatId, message.id, mediaId, albumId, message.date, relative) { SenderId = sender };
@@ -174,11 +185,82 @@ internal sealed class Worker(Settings settings, Store store, ITelegram telegram)
             else
                 Log.Information("Image saved chat={ChatId} message={MessageId} match={Match} similarity={Similarity:0.##}% earlier={Earlier} elapsed={ElapsedMs} ms",
                     chatId, message.id, match != null, best.Score, best.MessageId, timer.ElapsedMilliseconds);
-            return (1, links.Length);
+            return (1, links.Length, 0);
         }
         finally
         {
             File.Delete(temp);
+        }
+    }
+
+    private async Task<bool> ProcessVideoAsync(Post post, Message message, string extension,
+        string[] links, bool allowReply, CancellationToken ct)
+    {
+        var options = settings.Video;
+        var doc = (Document)((MessageMediaDocument)message.media).document;
+        long limit = options.MaxFileSizeMB * 1024L * 1024;
+        var metadata = doc.attributes?.OfType<DocumentAttributeVideo>().FirstOrDefault();
+        bool Skip(string reason)
+        {
+            Log.Warning("Skipping video chat={ChatId} message={MessageId} ({Reason:l})",
+                post.ChatId, post.MessageId, reason);
+            return false;
+        }
+        if (doc.size > limit || metadata?.duration > options.MaxDurationSeconds)
+            return Skip("Video exceeds the size or duration limit.");
+
+        var timer = Stopwatch.StartNew();
+        string stem = $"{post.ChatId}/{post.MessageId}";
+        var preview = new ImagePost(post.ChatId, post.MessageId, doc.id, post.AlbumId, post.PostedAt,
+            stem + ".jpg") { SenderId = post.SenderId };
+        string root = settings.Storage.Images;
+        string path = Path.Combine(root, preview.RelativePath);
+        string original = $"{stem}.{extension}";
+        string temp = Path.Combine(root, original) + ".part";
+        string sheet = path + ".part";
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        try
+        {
+            await using (var output = File.Create(temp))
+                await telegram.DownloadAsync(message, output, ct);
+            ct.ThrowIfCancellationRequested();
+            if (new FileInfo(temp).Length > limit) return Skip("Video exceeds the size limit.");
+
+            byte[] sha;
+            await using (var file = File.OpenRead(temp))
+                sha = await SHA256.HashDataAsync(file, ct);
+            var video = store.CopyVideoPreview(preview, sha, root, sheet);
+            Fingerprint previewHash;
+            try
+            {
+                video ??= await VideoProcessor.ExtractAsync(temp, sheet, options, ct);
+                if (video.DurationSeconds > options.MaxDurationSeconds) return Skip("Video exceeds the duration limit.");
+                previewHash = ImageMatcher.Compute(sheet);
+            }
+            catch (InvalidDataException error)
+            {
+                return Skip(error.Message);
+            }
+            var (match, first, repeat) = store.FindVideo(preview, sha, video,
+                options.SimilarityThreshold, settings.Matching.MinimumQuality);
+            ct.ThrowIfCancellationRequested();
+            File.Move(sheet, path, overwrite: true);
+            if (options.KeepOriginal) File.Move(temp, Path.Combine(root, original), overwrite: true);
+            var details = new VideoDetails(video, previewHash.Sha256, options.KeepOriginal ? original : null, first, repeat);
+            store.Record(preview, previewHash with { Sha256 = sha }, match, allowReply,
+                settings.Ollama.Enabled && options.AnalyzeWithOllama, links, details);
+            if (match == null)
+                Log.Information("Video saved chat={ChatId} message={MessageId} frames={Frames} match={Match} elapsed={ElapsedMs} ms",
+                    post.ChatId, post.MessageId, video.Frames.Length, false, timer.ElapsedMilliseconds);
+            else
+                Log.Information("Video saved chat={ChatId} message={MessageId} frames={Frames} match={Match} similarity={Similarity:0.##}% earlier={Earlier} elapsed={ElapsedMs} ms",
+                    post.ChatId, post.MessageId, video.Frames.Length, true, match.Score, match.MessageId, timer.ElapsedMilliseconds);
+            return true;
+        }
+        finally
+        {
+            File.Delete(temp);
+            File.Delete(sheet);
         }
     }
 }

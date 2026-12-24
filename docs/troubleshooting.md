@@ -8,16 +8,18 @@ The [example settings](../appsettings.example.json) send application logs to `lo
 | No new entries in the file | [Validate settings](#offline-checks) and check the [log path and level](configuration.md#logging). The worker needs write access and `Information` or a more detailed level to show poll summaries. |
 | `Set TELEGRAM_API_ID and TELEGRAM_API_HASH before signing in.` | [Export both credentials](telegram-setup.md) in the same Bash terminal that starts the client. The API ID must be a positive integer. |
 | `No active Telegram dialog found` | [Run `--list-chats`](telegram-setup.md#list-your-chats) with the same account. Replace missing or outdated IDs in `Telegram.Chats` and restart. If the chat is absent, check that the account has joined it. |
-| Sign-in works but no images or links appear | `--login` only signs in and checks the chats. With replies off, run the [two-poll test](QUICKSTART.md#4-sign-in-and-test). Use a new unprotected photo or URL. For your own posts, check `Telegram.IncludeOwnMessages`. Older messages stay skipped. |
+| Sign-in works but no media or links appear | `--login` only signs in and checks the chats. With replies off, run the [two-poll test](QUICKSTART.md#4-sign-in-and-test). Use a new unprotected photo or URL. For your own posts, check `Telegram.IncludeOwnMessages`. Older messages stay skipped. |
+| `--check` rejects a video tool path | [Install FFmpeg](QUICKSTART.md#video-matching) and set `Video.FfmpegPath` and `Video.FfprobePath` to the full executable paths. The service may have a different `PATH` than your terminal. |
+| `videos=0` or `Skipping video` | Check `Video.Enabled`, [supported uploads](workflow.md#video-matching) and the size and duration limits. The worker skips invalid clips, frames above 16,777,216 pixels and processing that exceeds 90 seconds. Try a new short MP4 as a standalone post. |
 | A video arrives instead of the first GIF | Dry-run posts count toward the total. Try a fresh URL twice in the same chat. |
 | Exact matches still show a percentage | Remove `{similarity}%` from `Reply.ExactTemplate`. If only the old `Reply.LinkTemplate` is set, Kuchma uses it for all exact matches. |
-| A match appears in the log but no reply is sent | Dry-run matches stay silent after enabling replies. For new matches, check `Reply.Enabled`, posting permissions and [reply assets](QUICKSTART.md#replies). Channel posts need comments enabled. `Reply suppressed by cooldown` means this sender already received a warning for that link or image. |
+| A match appears in the log but no reply is sent | Dry-run matches stay silent after enabling replies. For new matches, check `Reply.Enabled`, posting permissions and [reply assets](QUICKSTART.md#replies). Channel posts need comments enabled. `Reply suppressed by cooldown` means this sender already received a warning for that content. |
 | Ollama stays idle | [Check the endpoint and model](QUICKSTART.md#image-descriptions-with-ollama). Test with a new photo after enabling analysis. Identical files in the same chat reuse saved descriptions. |
 | `Ollama analysis failed` | Check the failure stage and [requeue the image](#retry-failed-ollama-images) after correcting the problem. |
 
 ## Retry failed Ollama images
 
-`image=4` identifies a SQLite image row. A `pending` image retries automatically on a later poll. With `Ollama.MaxRetries` set to `3`, a fourth failure marks it `failed`. Restarting preserves the count. A model load failure or worker shutdown does not consume a retry.
+`image=4` identifies a SQLite row for an image or video preview. For video retries, enable both `Video.Enabled` and `Video.AnalyzeWithOllama`. A `pending` image retries automatically on a later poll. With `Ollama.MaxRetries` set to `3`, a fourth failure marks it `failed`. Restarting preserves the count. A model load failure or worker shutdown does not consume a retry.
 
 | Log field | Meaning |
 | --- | --- |
@@ -45,9 +47,9 @@ The command resets the selected failures in SQLite. It leaves Telegram replies a
 Both commands print to the terminal even when console logging is off. Neither connects to Telegram.
 
 ```bash
-# Validate settings and any enabled reply assets.
+# Validate settings, enabled reply assets and video tool paths.
 dotnet run --project src/Kuchma -- --check
 
-# Check an existing SQLite database, show chat checkpoints and verify retained images.
+# Check SQLite, show chat checkpoints and verify retained images, previews and originals.
 dotnet run --project src/Kuchma -- --verify
 ```

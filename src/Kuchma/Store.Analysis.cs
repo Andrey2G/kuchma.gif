@@ -6,6 +6,7 @@ internal sealed partial class Store
     {
         var pending = new List<AnalysisItem>();
         if (!settings.Ollama.Enabled) return pending;
+        bool videos = settings.Video.Enabled && settings.Video.AnalyzeWithOllama;
 
         foreach (var chat in settings.Telegram.Chats)
         {
@@ -18,17 +19,20 @@ internal sealed partial class Store
                       AND old.analysis_status='done' LIMIT 1
                 )
                 WHERE target.chat_id=$chat AND target.analysis_status='pending'
+                  AND ($videos OR NOT EXISTS (SELECT 1 FROM videos WHERE image_id=target.id))
                   AND EXISTS (SELECT 1 FROM images old WHERE old.chat_id=target.chat_id
                     AND old.sha256=target.sha256 AND old.analysis_status='done')
-                """, ("$chat", chat));
+                """, ("$chat", chat), ("$videos", videos));
             reuse.ExecuteNonQuery();
 
             // Send identical bytes once. Completing the item updates every pending copy.
             using var select = Command("""
-                SELECT id, file_path, sha256, message_id, analysis_failures FROM images
+                SELECT id, file_path, sha256, message_id, analysis_failures, image_id IS NOT NULL
+                FROM images LEFT JOIN videos ON image_id=images.id
                 WHERE chat_id=$chat AND analysis_status='pending' AND file_path IS NOT NULL
+                  AND ($videos OR image_id IS NULL)
                 ORDER BY id
-                """, ("$chat", chat));
+                """, ("$chat", chat), ("$videos", videos));
             using var rows = select.ExecuteReader();
             var queued = new HashSet<string>();
             while (rows.Read())
@@ -36,7 +40,7 @@ internal sealed partial class Store
                 var path = ImagePath(settings.Storage.Images, chat, rows.GetInt32(3), rows.GetString(1));
                 var sha = (byte[])rows[2];
                 if (File.Exists(path) && queued.Add(Convert.ToHexString(sha)))
-                    pending.Add(new(rows.GetInt64(0), chat, path, sha, rows.GetInt64(4)));
+                    pending.Add(new(rows.GetInt64(0), chat, path, sha, rows.GetInt64(4), rows.GetBoolean(5)));
             }
         }
         return pending;

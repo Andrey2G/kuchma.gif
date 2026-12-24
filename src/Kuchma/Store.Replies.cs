@@ -3,10 +3,11 @@ using Microsoft.Data.Sqlite;
 namespace Kuchma;
 
 internal sealed record PendingReply(long ChatId, int MessageId, long RandomId, double Score, int FirstSeenId,
-    bool IsRepeat, string? Url = null)
+    bool IsRepeat, string? Url = null, bool IsVideo = false)
 {
     public bool IsLink => Url != null;
-    public string ContentKey => IsLink ? $"link:{Url}" : $"image:{FirstSeenId}";
+    public string Kind => IsLink ? "link" : IsVideo ? "video" : "image";
+    public string ContentKey => IsLink ? $"link:{Url}" : $"{Kind}:{FirstSeenId}";
 }
 
 internal enum ReplyAction { Normal, Shame, Suppress }
@@ -43,7 +44,8 @@ internal sealed partial class Store
     public IReadOnlyList<PendingReply> PendingReplies(long chatId, MatchingSettings matching)
     {
         using var query = Command("""
-            SELECT id, message_id, random_id, similarity, NULL, NULL, NULL FROM images
+            SELECT id, message_id, random_id, similarity, first_seen_id, is_repeat, NULL
+            FROM images LEFT JOIN videos ON videos.image_id=images.id
             WHERE chat_id=$chat AND reply_status='pending'
             UNION ALL
             SELECT NULL, message_id, random_id, 100.0, first_seen_id, is_repeat, url FROM links
@@ -55,11 +57,12 @@ internal sealed partial class Store
         while (rows.Read())
         {
             bool isLink = rows.IsDBNull(0);
-            var (first, repeat) = isLink
+            bool isVideo = !isLink && !rows.IsDBNull(4);
+            var (first, repeat) = isLink || isVideo
                 ? (rows.GetInt32(4), rows.GetBoolean(5))
                 : PreviousPosts(rows.GetInt64(0), matching);
             replies.Add(new(chatId, rows.GetInt32(1), rows.GetInt64(2), rows.GetDouble(3), first, repeat,
-                isLink ? rows.GetString(6) : null));
+                isLink ? rows.GetString(6) : null, isVideo));
         }
         return replies;
     }
@@ -72,6 +75,7 @@ internal sealed partial class Store
                    earlier.pdq_hash, post.pdq_hash, earlier.album_id
             FROM images post JOIN images earlier ON earlier.chat_id = post.chat_id
             WHERE post.id = $id AND earlier.message_id < post.message_id
+              AND NOT EXISTS (SELECT 1 FROM videos WHERE image_id=earlier.id)
               AND (post.album_id IS NULL OR earlier.album_id IS NOT post.album_id)
               AND (earlier.id = post.matched_image_id OR earlier.sha256 = post.sha256
                    OR (earlier.pdq_quality >= $quality AND post.pdq_quality >= $quality))

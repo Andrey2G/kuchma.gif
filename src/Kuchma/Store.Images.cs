@@ -2,7 +2,7 @@ namespace Kuchma;
 
 internal sealed record ImagePost(long ChatId, int MessageId, long MediaId, long? AlbumId,
     DateTime PostedAt, string RelativePath) : Post(ChatId, MessageId, AlbumId, PostedAt);
-internal sealed record Match(long Id, int MessageId, int Distance, bool Exact)
+internal sealed record Match(long Id, int MessageId, double Distance, bool Exact)
 {
     public double Score => ImageMatcher.Similarity(Distance);
 }
@@ -14,6 +14,7 @@ internal sealed partial class Store
         const string earlier = """
             FROM images WHERE chat_id=$chat AND message_id < $message
             AND ($album IS NULL OR album_id IS NOT $album)
+            AND NOT EXISTS (SELECT 1 FROM videos WHERE image_id=images.id)
             """;
         using var exact = Command("SELECT id, message_id " + earlier + " AND sha256=$sha ORDER BY message_id LIMIT 1",
             ("$chat", image.ChatId), ("$message", image.MessageId), ("$album", image.AlbumId), ("$sha", hash.Sha256));
@@ -39,7 +40,7 @@ internal sealed partial class Store
     }
 
     public void Record(ImagePost image, Fingerprint hash, Match? match, bool allowReply = false, bool analyze = false,
-        string[]? links = null)
+        string[]? links = null, VideoDetails? video = null)
     {
         using var transaction = connection.BeginTransaction();
         long? randomId = allowReply && match != null ? NewReplyId(image, transaction) : null;
@@ -47,7 +48,7 @@ internal sealed partial class Store
             INSERT INTO images (chat_id, message_id, media_id, album_id, posted_at, file_path,
                 sha256, pdq_hash, pdq_quality, matched_image_id, similarity, reply_status, random_id, analysis_status)
             VALUES ($chat, $message, $media, $album, $posted, $path, $sha, $pdq, $quality, $match, $score, $reply, $random, $analysis)
-            ON CONFLICT(chat_id, message_id) DO NOTHING
+            ON CONFLICT(chat_id, message_id) DO NOTHING RETURNING id
             """, ("$chat", image.ChatId), ("$message", image.MessageId), ("$media", image.MediaId),
             ("$album", image.AlbumId), ("$posted", image.PostedAt), ("$path", image.RelativePath),
             ("$sha", hash.Sha256), ("$pdq", hash.Pdq), ("$quality", hash.Quality),
@@ -55,7 +56,8 @@ internal sealed partial class Store
             ("$reply", randomId is null ? "skipped" : "pending"), ("$random", randomId),
             ("$analysis", analyze ? "pending" : "skipped"));
         insert.Transaction = transaction;
-        insert.ExecuteNonQuery();
+        if (insert.ExecuteScalar() is long id && video != null)
+            SaveVideo(id, video, transaction);
         if (links is { Length: > 0 })
             SaveLinks(image, links, allowReply && match == null, transaction);
         Advance(image.ChatId, image.MessageId, transaction);

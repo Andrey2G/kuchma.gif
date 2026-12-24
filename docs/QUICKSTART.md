@@ -34,12 +34,12 @@ In `appsettings.json`, replace the sample `Telegram.Chats` array with the **Chat
 | Setting | Default | What to change |
 | --- | --- | --- |
 | `Telegram.DeviceModel` | `kuchma.gif` | Device label in Telegram → Settings → Devices. |
-| `Telegram.IncludeOwnMessages` | `true` | Match your own links and photos. Set to `false` to skip messages from the signed-in account. |
+| `Telegram.IncludeOwnMessages` | `true` | Match your own posts. Set to `false` to skip messages from the signed-in account. |
 | `Telegram.PollingIntervalSeconds` | `60` | Use `120` to check every two minutes. |
 | `Matching.SimilarityThreshold` | `95` | Minimum image similarity in percent. Links always require an exact match. |
-| `Matching.MinimumQuality` | `50` | Minimum fingerprint quality for comparing visually similar images. |
+| `Matching.MinimumQuality` | `50` | Minimum fingerprint quality for images and video frames. |
 | `Reply.CooldownMinutes` | `60` | Minutes for the warning and cooldown windows. Set to `0` to disable both. |
-| `Storage.RetentionDays` | `30` | Days to keep downloaded images. Set `0` to keep them indefinitely. |
+| `Storage.RetentionDays` | `30` | Days to keep images, video previews and any saved originals. Set `0` to keep them indefinitely. |
 
 ## 4. Sign in and test
 
@@ -64,18 +64,34 @@ Look for `match=True` and `queued=False` on the second URL. With only those two 
 
 ## 5. Enable optional features
 
+### Video matching
+
+Install FFmpeg on the machine running Kuchma. On Ubuntu or Debian, run
+
+```bash
+sudo apt install ffmpeg
+command -v ffmpeg
+command -v ffprobe
+```
+
+Set `Video.Enabled` to `true` in `appsettings.json`. Keep `Video.FfmpegPath` and `Video.FfprobePath` as `ffmpeg` and `ffprobe` if both are on the worker’s `PATH`. Otherwise use the full paths printed above. For an older configuration, copy the `Video` section from [the example](../appsettings.example.json) first.
+
+Run `--check` again. With replies still off, upload the same short MP4 twice as separate posts in one chat and run `--once`. Look for `Video saved` with `match=True` on the second post and `videos=2` in the summary.
+
+By default, Kuchma accepts clips up to 100 MB and five minutes, samples 10 frames and keeps a JPEG preview. [Video settings](configuration.md#video) control the limits, similarity threshold and whether to keep original files.
+
 ### Replies
 
 1. Check the GIFs in `assets/` or set `Reply.Animations` to your own folder. Kuchma picks a random GIF for the first repost.
 2. Check `Reply.RepeatVideo` (`assets/repeat/kuchma.mp4` with audio) and `Reply.ShameVideo` (`assets/repeat/shame.mp4`, which can be silent). The [cooldown timeline](workflow.md#bot-protection-and-cooldown) shows when each plays.
-3. Customize [the captions](configuration.md#reply) if needed. `Reply.Template` is for partial image matches. `Reply.ExactTemplate` covers 100% matches and repeated URLs. `Reply.ShameTemplate` is the warning.
+3. Customize [the captions](configuration.md#reply) if needed. `Reply.Template` is for partial image and video matches. `Reply.ExactTemplate` covers 100% matches and repeated URLs. `Reply.ShameTemplate` is the warning.
 4. **Set `Reply.Enabled` to `true`** when ready to post from your account. This applies to both `--once` and `--run`.
 
 For a live GIF test, send a **fresh URL** twice after starting the worker. Look for `Reply sent` in the log. The dry-run URL already has two recorded posts, so another copy normally gets the video.
 
 ### Image descriptions with Ollama
 
-Enabling Ollama sends images from **all configured chats** to `Ollama.Endpoint`. Keep it off unless your use is permitted under [Telegram’s restrictions on AI use](https://telegram.org/tos/content-licensing).
+Enabling Ollama sends images from **all configured chats** to `Ollama.Endpoint`. With video matching enabled, Kuchma also sends one JPEG containing up to six frames per clip. Set `Video.AnalyzeWithOllama` to `false` to skip video descriptions. Keep Ollama off unless your use is permitted under [Telegram’s restrictions on AI use](https://telegram.org/tos/content-licensing).
 
 On the Ollama server, pull the [vision model](https://ollama.com/library/qwen3-vl:2b-instruct) named in `Ollama.Model`.
 

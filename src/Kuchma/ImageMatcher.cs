@@ -49,5 +49,5 @@ internal static class ImageMatcher
         return distance;
     }
 
-    public static double Similarity(int distance) => 100.0 * (PdqBits - distance) / PdqBits;
+    public static double Similarity(double distance) => 100.0 * (PdqBits - distance) / PdqBits;
 }

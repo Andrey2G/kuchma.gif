@@ -55,6 +55,16 @@ internal sealed partial class Store : IDisposable
             CREATE INDEX IF NOT EXISTS ix_hash ON images(chat_id, sha256);
             CREATE UNIQUE INDEX IF NOT EXISTS ix_album_reply
                 ON images(chat_id, album_id) WHERE random_id IS NOT NULL AND album_id IS NOT NULL;
+            -- A video uses its JPEG preview as the image row for analysis, replies and retention.
+            CREATE TABLE IF NOT EXISTS videos (
+                image_id INTEGER PRIMARY KEY REFERENCES images(id),
+                duration REAL NOT NULL,
+                frames TEXT NOT NULL,
+                preview_sha256 BLOB NOT NULL,
+                original_path TEXT,
+                first_seen_id INTEGER,
+                is_repeat INTEGER NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS links (
                 chat_id INTEGER NOT NULL REFERENCES chats(chat_id),
                 message_id INTEGER NOT NULL,

@@ -1,4 +1,6 @@
 using System.Net.Http.Json;
+using System.Text;
+using System.Text.Json;
 using Serilog;
 using TL;
 
@@ -245,7 +247,64 @@ public sealed class LoggingTests : IDisposable
         Assert.Contains("doneReason=length tokens=256 maxTokens=256", text);
         Assert.Contains("Ollama batch ended saved=0 pending=0 failed=1", text);
         Assert.Contains("Ollama batch ended saved=1 pending=0 failed=0", text);
+        Assert.False(settings.Ollama.LogFailedResponses);
+        Assert.DoesNotContain("failedJson=", text);
         Assert.DoesNotContain("SECRET", text);
+    }
+
+    [Fact]
+    public async Task OptInLogsExactFailedJsonOnOneLineWithoutSavingItToRetryDetails()
+    {
+        var path = Path.Combine(folder.FullName, "image.jpg");
+        await using (var output = File.Create(path))
+            await new WorkerTests.Source().DownloadAsync(new Message(), output, default);
+        string content = "{\r\n\"description\":\"SECRET Київ\t\u001b[31m" + new string('Ї', 2300);
+        string envelope = JsonSerializer.Serialize(new { message = new { content }, prompt_eval_count = 321 });
+        const string invalid = """{"description":"SECRET missing text"}""";
+        const string broken = "{\n\"message\":\"SECRET Україна";
+        var server = new OllamaClientTests.FakeServer
+        {
+            Respond = n => n switch
+            {
+                2 => new HttpResponseMessage { Content = new StringContent(envelope) },
+                3 => OllamaClientTests.FakeServer.Chat(invalid),
+                4 => new HttpResponseMessage { Content = new StringContent(broken) },
+                5 => new HttpResponseMessage(System.Net.HttpStatusCode.BadGateway) { Content = new StringContent("PRIVATE HTTP") },
+                _ => OllamaClientTests.FakeServer.Success()
+            }
+        };
+        using var http = new HttpClient(server);
+        var client = new OllamaClient(http, new() { Enabled = true, LogFailedResponses = true });
+        var items = Enumerable.Range(1, 5).Select(id => new AnalysisItem(id, -1, path, [])).ToList();
+        var original = Log.Logger;
+        using var logger = Options.CreateLogger();
+        Log.Logger = logger;
+        try
+        {
+            await client.ProcessBatchAsync(items, (item, _) => Assert.Equal(5, item.Id), (_, details, _) =>
+            {
+                Assert.DoesNotContain("failedJson=", details);
+                Assert.DoesNotContain("SECRET", details);
+            }, default);
+        }
+        finally
+        {
+            Log.Logger = original;
+        }
+
+        var lines = File.ReadAllLines(PathToLog);
+        var failures = lines.Where(line => line.Contains(" failedJson=")).ToArray();
+        Assert.Equal(3, failures.Length);
+        Assert.Contains($"responseBytes={Encoding.UTF8.GetByteCount(envelope)} ", failures[0]);
+        Assert.Contains($"contentBytes={Encoding.UTF8.GetByteCount(content)} ", failures[0]);
+        Assert.Contains($"contentChars={content.Length} ", failures[0]);
+        Assert.Contains("promptTokens=321 ", failures[0]);
+        Assert.Contains("SECRET Київ", failures[0]);
+        Assert.DoesNotContain('\u001b', failures[0]);
+        Assert.Contains($"responseBytes={Encoding.UTF8.GetByteCount(broken)} ", failures[2]);
+        Assert.Equal([content, invalid, broken], failures.Select(line =>
+            JsonSerializer.Deserialize<string>(line.Split(" failedJson=", 2)[1])));
+        Assert.DoesNotContain(lines, line => line.Contains("PRIVATE HTTP") || line.Contains("A blue rectangle"));
     }
 
     [Fact]

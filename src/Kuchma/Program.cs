@@ -63,7 +63,7 @@ try
             $"IncludeOwnMessages: {settings.Telegram.IncludeOwnMessages}. Video: {settings.Video.Enabled}. " +
             $"Replies: {(settings.Reply.Enabled ? "enabled" : "dry run")}. " +
             $"CooldownMinutes: {settings.Reply.CooldownMinutes}. AI: {settings.Ollama.Enabled}. " +
-            $"Ollama.MaxRetries: {settings.Ollama.MaxRetries}.");
+            $"Ollama.MaxRetries: {settings.Ollama.MaxRetries}. Ollama.LogFailedResponses: {settings.Ollama.LogFailedResponses}.");
         if (mode == "--verify") Store.Verify(settings.Storage);
         return 0;
     }

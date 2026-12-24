@@ -25,7 +25,9 @@ The [example settings](../appsettings.example.json) send application logs to `lo
 | --- | --- |
 | `stage=response-json` | Kuchma could not read the Ollama API response or find the message content. |
 | `stage=model-json` | The model’s answer could not be parsed as the expected JSON. `jsonLine` and `jsonByte` locate the error. |
-| `doneReason=length` | Generation hit a limit. Compare `tokens` with `maxTokens`. If the answer was cut short, increase `Ollama.MaxTokens` while keeping it below `ContextLength`, then restart. |
+| `doneReason=length` | Generation hit a limit. Compare generated `tokens` with `maxTokens`. Ollama also reports input tokens as `promptTokens` when available. |
+| `responseBytes` | UTF-8 size of the full Ollama response text, including its metadata. |
+| `contentBytes`, `contentChars` | Size of the model’s answer inside `message.content`, in UTF-8 bytes and UTF-16 code units respectively. |
 | `stage=validation` | The JSON was readable but a required field was missing or invalid. Check `issue`. |
 
 To requeue just image 4, run this from the repository root.
@@ -41,6 +43,20 @@ dotnet run --project src/Kuchma -- --retry-failed
 ```
 
 The command resets the selected failures in SQLite. It leaves Telegram replies and checkpoints alone. The worker processes the images on its next poll with Ollama enabled. Retry before `Storage.RetentionDays` expires. If the file is gone, the command reports it under `missingFiles` and leaves the row failed.
+
+### Inspect failed JSON
+
+Set `Ollama.LogFailedResponses` to `true` and restart the worker. On the next parsing or validation failure, look for `failedJson=` at the end of the warning or error.
+
+```bash
+grep -F ' failedJson=' logs/kuchma.log | tail -n 1
+```
+
+For `stage=model-json` or `stage=validation`, the field contains the complete text the model returned, even if it ends mid-sentence. For `stage=response-json`, it contains the outer response text. Quotes and line breaks are escaped to keep each entry on one line.
+
+If the output repeats, tighten the prompt. If useful text is cut off at `maxTokens`, consider raising `Ollama.MaxTokens` while keeping it below `Ollama.ContextLength`. Restart after changes.
+
+Turn this setting off after diagnosis. The output may include private text in the log, its archives and any enabled console or journal. Earlier failures cannot be recovered from the size fields.
 
 ## Offline checks
 

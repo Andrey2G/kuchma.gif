@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using System.Net.Http.Json;
+using System.Text;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Serilog;
@@ -16,6 +18,8 @@ internal record ImageDescription(
 internal sealed class OllamaClient(HttpClient http, OllamaSettings settings)
 {
     private readonly string api = settings.Endpoint.TrimEnd('/') + "/api/";
+    // Keep non-ASCII text readable while escaping quotes, line breaks and terminal controls.
+    private static readonly JsonSerializerOptions LogJson = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     public async Task ProcessBatchAsync(IReadOnlyList<AnalysisItem> items,
         Action<AnalysisItem, ImageDescription> save, Action<AnalysisItem, string, int> fail,
@@ -45,6 +49,9 @@ internal sealed class OllamaClient(HttpClient http, OllamaSettings settings)
                     cancellationToken.ThrowIfCancellationRequested();
                     var details = diagnostics.DescribeFailure(error, settings.MaxTokens);
                     fail(item, details, settings.MaxRetries);
+                    // Keep private model output out of SQLite's analysis_last_error.
+                    if (settings.LogFailedResponses && diagnostics.FailedJson is { } json)
+                        details += $" failedJson={JsonSerializer.Serialize(json, LogJson)}";
                     bool exhausted = item.Failures >= settings.MaxRetries;
                     if (exhausted) failed++;
                     Log.Write(exhausted ? LogEventLevel.Error : LogEventLevel.Warning,
@@ -104,15 +111,18 @@ internal sealed class OllamaClient(HttpClient http, OllamaSettings settings)
 
     private sealed record ChatResponse(ChatMessage? Message,
         [property: JsonPropertyName("done_reason")] string? DoneReason,
-        [property: JsonPropertyName("eval_count")] long? Tokens);
+        [property: JsonPropertyName("eval_count")] long? Tokens,
+        [property: JsonPropertyName("prompt_eval_count")] long? PromptTokens);
     private sealed record ChatMessage(string? Content);
 
     private sealed class Diagnostics
     {
         public string Stage = "image";
         public int? HttpStatus;
+        public string? ResponseJson;
         public ChatResponse? Reply;
         public string? Issue;
+        public string? FailedJson => Stage == "response-json" ? ResponseJson : Reply?.Message?.Content;
 
         public string DescribeFailure(Exception error, int maxTokens)
         {
@@ -122,6 +132,7 @@ internal sealed class OllamaClient(HttpClient http, OllamaSettings settings)
             if (error is JsonException json)
                 details += $" jsonLine={json.LineNumber} jsonByte={json.BytePositionInLine}";
             if (Issue != null) details += $" issue={Issue}";
+            if (ResponseJson != null) details += $" responseBytes={Encoding.UTF8.GetByteCount(ResponseJson)}";
             if (Reply != null)
             {
                 var reason = Reply.DoneReason switch
@@ -130,8 +141,10 @@ internal sealed class OllamaClient(HttpClient http, OllamaSettings settings)
                     null => "unknown",
                     _ => "other"
                 };
+                var content = Reply.Message?.Content ?? "";
                 details += $" doneReason={reason} tokens={Reply.Tokens?.ToString() ?? "unknown"}" +
-                    $" maxTokens={maxTokens} contentChars={Reply.Message?.Content?.Length ?? 0}";
+                    $" maxTokens={maxTokens} contentChars={content.Length} contentBytes={Encoding.UTF8.GetByteCount(content)}";
+                if (Reply.PromptTokens.HasValue) details += $" promptTokens={Reply.PromptTokens.Value}";
             }
             return details;
         }
@@ -173,7 +186,8 @@ internal sealed class OllamaClient(HttpClient http, OllamaSettings settings)
         diagnostics.HttpStatus = (int)response.StatusCode;
         response.EnsureSuccessStatusCode();
         diagnostics.Stage = "response-json";
-        diagnostics.Reply = await response.Content.ReadFromJsonAsync<ChatResponse>(cancellationToken);
+        diagnostics.ResponseJson = await response.Content.ReadAsStringAsync(cancellationToken);
+        diagnostics.Reply = JsonSerializer.Deserialize<ChatResponse>(diagnostics.ResponseJson, JsonSerializerOptions.Web);
         var content = diagnostics.Reply?.Message?.Content;
         if (string.IsNullOrWhiteSpace(content))
         {

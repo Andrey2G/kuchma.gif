@@ -19,6 +19,25 @@ Replies are off by default. With `Reply.Enabled` set to `true`, Kuchma sends at 
 | Same sender repeats the same image or URL within 60 minutes of a normal reply | `shame.mp4` with “no-no-no” once |
 | Further copies during the 60 minutes after the warning | None. Copies still count and never extend the timer. |
 
-Cooldowns apply only to **the same sender, content and chat**. A warning for link A leaves link B and other senders unaffected. Timers survive restarts.
+## Bot protection and cooldown
 
-Change both intervals with `Reply.CooldownMinutes` or set it to `0` to disable warnings and cooldowns. See the [quickstart](QUICKSTART.md) for setup.
+Cooldowns apply only to **the same sender, content and chat**. In this example, links A and B have each appeared once in the chat. Images follow the same rules.
+
+```mermaid
+sequenceDiagram
+    participant S as Sender
+    participant K as Kuchma
+    S->>K: 12:00 · Repost link A
+    K-->>S: Random GIF
+    S->>K: 12:10 · Repost A within 60 minutes
+    K-->>S: One warning · shame.mp4 with "no-no-no"
+    Note over S,K: Cooldown for A starts at 12:10 and ends at 13:10
+    S->>K: 12:20 · Repost link B
+    K-->>S: Random GIF · B has its own timer
+    S->>K: 13:09 · Repost link A
+    Note over S,K: No reply · The deadline stays at 13:10
+    S->>K: 13:10 · Repost link A
+    K-->>S: Normal replies resume · kuchma.mp4
+```
+
+Timers survive restarts. Change both intervals with `Reply.CooldownMinutes` or set it to `0` to disable warnings and cooldowns. See the [quickstart](QUICKSTART.md) for setup.

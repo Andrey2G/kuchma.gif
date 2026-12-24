@@ -25,7 +25,7 @@ SQLite keeps setup simple by storing checkpoints, image fingerprints, URLs, and 
 
 The client polls each chat every 60 seconds by default (`Telegram.PollingIntervalSeconds`). With [replies enabled](docs/QUICKSTART.md#5-enable-optional-features), repeated posts of the same link or image by one sender in one chat get a normal reply, then one warning, then an hour of silence (`Reply.CooldownMinutes`).
 
-**[Quickstart](docs/QUICKSTART.md)** · [Telegram setup](docs/telegram-setup.md) · [Example settings](appsettings.example.json) · [Linux service](docs/QUICKSTART.md#linux-service) · [Troubleshooting](docs/troubleshooting.md)
+**[Quickstart](docs/QUICKSTART.md)** · [Workflow](docs/workflow.md) · [Telegram setup](docs/telegram-setup.md) · [Example settings](appsettings.example.json) · [Linux service](docs/QUICKSTART.md#linux-service) · [Troubleshooting](docs/troubleshooting.md)
 
 ## References
 

@@ -1,7 +1,15 @@
 namespace Kuchma;
 
 internal sealed record ImagePost(long ChatId, int MessageId, long MediaId, long? AlbumId,
-    DateTime PostedAt, string RelativePath) : Post(ChatId, MessageId, AlbumId, PostedAt);
+    DateTime PostedAt, string RelativePath) : Post(ChatId, MessageId, AlbumId, PostedAt)
+{
+    public ImagePost(Post post, long mediaId, string relativePath)
+        : this(post.ChatId, post.MessageId, mediaId, post.AlbumId, post.PostedAt, relativePath)
+    {
+        SenderId = post.SenderId;
+        Text = post.Text;
+    }
+}
 internal sealed record Match(long Id, int MessageId, double Distance, bool Exact)
 {
     public double Score => ImageMatcher.Similarity(Distance);
@@ -58,9 +66,7 @@ internal sealed partial class Store
         insert.Transaction = transaction;
         if (insert.ExecuteScalar() is long id && video != null)
             SaveVideo(id, video, transaction);
-        if (links is { Length: > 0 })
-            SaveLinks(image, links, allowReply && match == null, transaction);
-        Advance(image.ChatId, image.MessageId, transaction);
+        SaveMessage(image, links, allowReply && match == null, transaction);
         transaction.Commit();
     }
 }

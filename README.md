@@ -1,6 +1,6 @@
 # kuchma.gif
 
-Kuchma is a Linux client that uses your Telegram account to spot repeated images, [videos](docs/QUICKSTART.md#video-matching) and links within each group or channel. The example configuration starts in dry-run mode. Enable replies to send a GIF or video with a link to the first matching post. Only partial matches show a score by default.
+Kuchma is a Linux client that uses your Telegram account to spot repeated [text](docs/workflow.md#text-matching), images, [videos](docs/QUICKSTART.md#video-matching) and links within each group or channel. The example configuration starts in dry-run mode. Enable replies to send a GIF or video with a link to the first matching post. Only partial matches show a score by default.
 
 **[Quickstart](docs/QUICKSTART.md)** · [Workflow](docs/workflow.md) · [Telegram setup](docs/telegram-setup.md) · [Configuration](docs/configuration.md) · [Example settings](appsettings.example.json) · [Linux service](docs/QUICKSTART.md#linux-service) · [Troubleshooting](docs/troubleshooting.md)
 
@@ -8,7 +8,7 @@ Kuchma is a Linux client that uses your Telegram account to spot repeated images
 
 ```mermaid
 flowchart TD
-    A["New message"] --> B["Compare images, videos and URLs within this chat"]
+    A["New message"] --> B["Compare images, videos, text and URLs within this chat"]
     B --> C[("Save the result and message ID in SQLite")]
     C -->|Match and replies enabled| R{"Recent reply to this sender<br/>for this content?"}
     R -->|None| D{"Two or more earlier posts?"}
@@ -19,9 +19,11 @@ flowchart TD
     C -.->|Descriptions enabled| E["Ollama describes the image or video preview<br/>and extracts visible text"]
 ```
 
-URLs must match exactly. Identical files score 100%. The default PDQ thresholds are 95% for images and 90% across sampled video frames. Video matching is optional and uses FFmpeg. Ollama runs independently of matching.
+Kuchma compares the wording of forwards, pasted messages and captions at a 95% threshold by default. It ignores Telegram invitations, username-only links and bot referrals. Links to specific posts still count and must match exactly.
 
-SQLite keeps setup simple by storing checkpoints, fingerprints, URLs and matches in one local file.
+Identical files score 100%. The default PDQ thresholds are 95% for images and 90% across sampled video frames. Video matching is optional and uses FFmpeg. Ollama runs independently of matching.
+
+SQLite stores normalized message text, fingerprints, URLs, matches and checkpoints locally. Set `Matching.TextSimilarityThreshold` to `0` to disable text storage and comparison for new posts.
 
 ## Polling and replies
 

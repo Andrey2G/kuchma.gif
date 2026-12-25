@@ -144,7 +144,8 @@ public sealed class LoggingTests : IDisposable
             Assert.True(await worker.RunOnceAsync(source.Chats, default));
             Message Post(int id) => new()
             {
-                id = id, message = "private caption https://private.example/post?token=SECRET",
+                id = id, message = "A private caption with enough words to be indexed locally should never be printed " +
+                    "in the worker log for text matches. https://private.example/post?token=SECRET",
                 from_id = new PeerUser { user_id = 123456789 }, date = DateTime.UtcNow,
                 media = new MessageMediaPhoto { photo = new Photo { id = id } }
             };
@@ -169,6 +170,8 @@ public sealed class LoggingTests : IDisposable
         Assert.Contains("messages=2 images=2 links=2 replies=1", text);
         Assert.Contains("checkpoint=2", text);
         Assert.Contains("Link chat=-1 message=2 match=True firstSeen=1 ", text);
+        Assert.Contains("Text chat=-1 message=2 match=True similarity=100% firstSeen=1 queued=False", text);
+        Assert.Contains("texts=2", text);
         Assert.Contains("Image saved chat=-1 message=2 match=True similarity=100%", text);
         Assert.Contains("Reply sent chat=-1 message=2", text);
         Assert.Contains("firstSeen=1 action=Normal", text);

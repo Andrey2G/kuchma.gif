@@ -61,6 +61,7 @@ try
     {
         Console.WriteLine($"Chats: {settings.Telegram.Chats.Length}. " +
             $"IncludeOwnMessages: {settings.Telegram.IncludeOwnMessages}. Video: {settings.Video.Enabled}. " +
+            $"TextSimilarityThreshold: {settings.Matching.TextSimilarityThreshold}%. " +
             $"Replies: {(settings.Reply.Enabled ? "enabled" : "dry run")}. " +
             $"CooldownMinutes: {settings.Reply.CooldownMinutes}. AI: {settings.Ollama.Enabled}. " +
             $"Ollama.MaxRetries: {settings.Ollama.MaxRetries}. " +
@@ -72,11 +73,12 @@ try
 
     Log.Information("Kuchma {Version} started mode={Mode} chats={ChatCount} includeOwnMessages={IncludeOwnMessages} " +
         "replies={Replies} cooldownMinutes={CooldownMinutes} AI={AI} video={Video} interval={Interval}s " +
-        "threshold={Threshold}% videoThreshold={VideoThreshold}%",
+        "threshold={Threshold}% videoThreshold={VideoThreshold}% textThreshold={TextThreshold}%",
         typeof(KuchmaService).Assembly.GetName().Version!.ToString(3), mode, settings.Telegram.Chats.Length,
         settings.Telegram.IncludeOwnMessages, settings.Reply.Enabled ? "enabled" : "dry run",
         settings.Reply.CooldownMinutes, settings.Ollama.Enabled, settings.Video.Enabled,
-        settings.Telegram.PollingIntervalSeconds, settings.Matching.SimilarityThreshold, settings.Video.SimilarityThreshold);
+        settings.Telegram.PollingIntervalSeconds, settings.Matching.SimilarityThreshold, settings.Video.SimilarityThreshold,
+        settings.Matching.TextSimilarityThreshold);
     var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { DisableDefaults = true });
     builder.Services.AddWindowsService(options => options.ServiceName = "Kuchma");
     builder.Logging.ClearProviders().AddSerilog()

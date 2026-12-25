@@ -6,6 +6,7 @@ internal sealed record Checkpoint(int LastId, int Boundary);
 internal record Post(long ChatId, int MessageId, long? AlbumId, DateTime PostedAt)
 {
     public long? SenderId { get; init; }
+    public PostText? Text { get; init; }
 }
 
 internal sealed partial class Store : IDisposable
@@ -84,6 +85,29 @@ internal sealed partial class Store : IDisposable
                 ON links(chat_id, album_id) WHERE random_id IS NOT NULL AND album_id IS NOT NULL;
             CREATE INDEX IF NOT EXISTS ix_pending_links
                 ON links(chat_id, message_id) WHERE reply_status='pending';
+            CREATE TABLE IF NOT EXISTS texts (
+                chat_id INTEGER NOT NULL REFERENCES chats(chat_id),
+                message_id INTEGER NOT NULL,
+                album_id INTEGER,
+                posted_at TEXT NOT NULL,
+                normalized_text TEXT NOT NULL,
+                word_count INTEGER NOT NULL,
+                forwarded INTEGER NOT NULL,
+                source_chat_id INTEGER,
+                source_message_id INTEGER,
+                first_seen_id INTEGER,
+                similarity REAL,
+                is_repeat INTEGER NOT NULL,
+                reply_status TEXT NOT NULL DEFAULT 'skipped',
+                random_id INTEGER,
+                sent_message_id INTEGER,
+                PRIMARY KEY(chat_id, message_id)
+            );
+            CREATE INDEX IF NOT EXISTS ix_text_length ON texts(chat_id, word_count);
+            CREATE UNIQUE INDEX IF NOT EXISTS ix_text_album_reply
+                ON texts(chat_id, album_id) WHERE random_id IS NOT NULL AND album_id IS NOT NULL;
+            CREATE INDEX IF NOT EXISTS ix_pending_texts
+                ON texts(chat_id, message_id) WHERE reply_status='pending';
             CREATE TABLE IF NOT EXISTS reply_activity (
                 chat_id INTEGER NOT NULL REFERENCES chats(chat_id),
                 message_id INTEGER NOT NULL,
@@ -147,6 +171,23 @@ internal sealed partial class Store : IDisposable
             """, ("$chat", chatId), ("$title", title), ("$start", start), ("$boundary", boundary));
         insert.ExecuteNonQuery();
         return new(start, boundary);
+    }
+
+    public void RecordMessage(Post post, string[] links, bool allowReply)
+    {
+        using var transaction = connection.BeginTransaction();
+        SaveMessage(post, links, allowReply, transaction);
+        transaction.Commit();
+    }
+
+    // Media, caption text, links and the checkpoint commit together. The first match owns the reply.
+    private void SaveMessage(Post post, string[]? links, bool allowReply, SqliteTransaction transaction)
+    {
+        if (post.Text is { } text)
+            SaveText(post, text, allowReply, transaction);
+        if (links is { Length: > 0 })
+            SaveLinks(post, links, allowReply && post.Text?.Match == null, transaction);
+        Advance(post.ChatId, post.MessageId, transaction);
     }
 
     public void Advance(long chatId, int id, SqliteTransaction? transaction = null)

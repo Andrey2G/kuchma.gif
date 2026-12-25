@@ -3,10 +3,10 @@ using Microsoft.Data.Sqlite;
 namespace Kuchma;
 
 internal sealed record PendingReply(long ChatId, int MessageId, long RandomId, double Score, int FirstSeenId,
-    bool IsRepeat, string? Url = null, bool IsVideo = false)
+    bool IsRepeat, string? Url = null, bool IsVideo = false, bool IsText = false)
 {
     public bool IsLink => Url != null;
-    public string Kind => IsLink ? "link" : IsVideo ? "video" : "image";
+    public string Kind => IsLink ? "link" : IsText ? "text" : IsVideo ? "video" : "image";
     public string ContentKey => IsLink ? $"link:{Url}" : $"{Kind}:{FirstSeenId}";
 }
 
@@ -21,6 +21,9 @@ internal sealed partial class Store
                 AND (message_id=$message OR album_id=$album)
             UNION ALL
             SELECT 1 FROM links WHERE chat_id=$chat AND random_id IS NOT NULL
+                AND (message_id=$message OR album_id=$album)
+            UNION ALL
+            SELECT 1 FROM texts WHERE chat_id=$chat AND random_id IS NOT NULL
                 AND (message_id=$message OR album_id=$album)
             LIMIT 1
             """, ("$chat", post.ChatId), ("$message", post.MessageId), ("$album", post.AlbumId));
@@ -50,19 +53,23 @@ internal sealed partial class Store
             UNION ALL
             SELECT NULL, message_id, random_id, 100.0, first_seen_id, is_repeat, url FROM links
             WHERE chat_id=$chat AND reply_status='pending'
+            UNION ALL
+            SELECT NULL, message_id, random_id, similarity, first_seen_id, is_repeat, NULL FROM texts
+            WHERE chat_id=$chat AND reply_status='pending'
             ORDER BY message_id
             """, ("$chat", chatId));
         using var rows = query.ExecuteReader();
         var replies = new List<PendingReply>();
         while (rows.Read())
         {
-            bool isLink = rows.IsDBNull(0);
-            bool isVideo = !isLink && !rows.IsDBNull(4);
-            var (first, repeat) = isLink || isVideo
-                ? (rows.GetInt32(4), rows.GetBoolean(5))
-                : PreviousPosts(rows.GetInt64(0), matching);
+            bool isMedia = !rows.IsDBNull(0);
+            string? url = rows.IsDBNull(6) ? null : rows.GetString(6);
+            bool isVideo = isMedia && !rows.IsDBNull(4);
+            var (first, repeat) = isMedia && !isVideo
+                ? PreviousPosts(rows.GetInt64(0), matching)
+                : (rows.GetInt32(4), rows.GetBoolean(5));
             replies.Add(new(chatId, rows.GetInt32(1), rows.GetInt64(2), rows.GetDouble(3), first, repeat,
-                isLink ? rows.GetString(6) : null, isVideo));
+                url, isVideo, IsText: !isMedia && url == null));
         }
         return replies;
     }
@@ -129,7 +136,7 @@ internal sealed partial class Store
     {
         // Zero means Telegram accepted the send without an ID. Null means no reply was sent.
         using var transaction = connection.BeginTransaction();
-        string table = reply.IsLink ? "links" : "images";
+        string table = reply.IsLink ? "links" : reply.IsText ? "texts" : "images";
         using var update = Command($"""
             UPDATE {table} SET reply_status=$status, sent_message_id=$sent
             WHERE chat_id=$chat AND message_id=$message AND random_id=$random

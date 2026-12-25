@@ -38,6 +38,7 @@ In `appsettings.json`, replace the sample `Telegram.Chats` array with the **Chat
 | `Telegram.PollingIntervalSeconds` | `60` | Use `120` to check every two minutes. |
 | `Matching.SimilarityThreshold` | `95` | Minimum image similarity in percent. Links always require an exact match. |
 | `Matching.MinimumQuality` | `50` | Minimum fingerprint quality for images and video frames. |
+| `Matching.TextSimilarityThreshold` | `95` | Minimum score for [repeated wording](workflow.md#text-matching) in messages and captions. Set `0` to disable new text storage and matching. |
 | `Reply.CooldownMinutes` | `60` | Minutes for the warning and cooldown windows. Set to `0` to disable both. |
 | `Storage.RetentionDays` | `30` | Days to keep images, video previews and any saved originals. Set `0` to keep them indefinitely. |
 
@@ -62,6 +63,12 @@ tail -n 20 logs/kuchma.log
 
 Look for `match=True` and `queued=False` on the second URL. With only those two messages, the poll summary includes `links=2 replies=0`.
 
+To test text matching at the default threshold, post this sentence in the same test chat, then post it again with “Our” in place of “The” at the start.
+
+> The city library opens its renovated reading room on Monday and invites local families to explore the new science collection this weekend.
+
+Run `--once` again. The second post should log `Text`, `match=True`, `similarity=95%` and `queued=False`. The `firstSeen` field points to the first post.
+
 ## 5. Enable optional features
 
 ### Video matching
@@ -84,7 +91,7 @@ By default, Kuchma accepts clips up to 100 MB and five minutes, samples 10 frame
 
 1. Check the GIFs in `assets/` or set `Reply.Animations` to your own folder. Kuchma picks a random GIF for the first repost.
 2. Check `Reply.RepeatVideo` (`assets/repeat/kuchma.mp4` with audio) and `Reply.ShameVideo` (`assets/repeat/shame.mp4`, which can be silent). The [cooldown timeline](workflow.md#bot-protection-and-cooldown) shows when each plays.
-3. Customize [the captions](configuration.md#reply) if needed. `Reply.Template` is for partial image and video matches. `Reply.ExactTemplate` covers 100% matches and repeated URLs. `Reply.ShameTemplate` is the warning.
+3. Customize [the captions](configuration.md#reply) if needed. `Reply.Template` is for partial text, image and video matches. `Reply.ExactTemplate` covers 100% matches and repeated URLs. `Reply.ShameTemplate` is the warning.
 4. **Set `Reply.Enabled` to `true`** when ready to post from your account. This applies to both `--once` and `--run`.
 
 For a live GIF test, send a **fresh URL** twice after starting the worker. Look for `Reply sent` in the log. The dry-run URL already has two recorded posts, so another copy normally gets the video.

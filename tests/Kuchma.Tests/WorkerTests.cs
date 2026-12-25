@@ -308,6 +308,35 @@ public class WorkerTests : IDisposable
     }
 
     [Fact]
+    public async Task IgnoresOldInviteMatchesAndStillRepliesToARepeatedArticleInTheCaption()
+    {
+        const string invite = "https://t.me/+-Example_123";
+        const string article = "https://news.example/article";
+        var source = new Source();
+        using var store = new Store(Database);
+        var worker = WorkerWithReplies(store, source);
+        await worker.RunOnceAsync(source.Chats, default);
+
+        // Simulate an invite stored and queued by an earlier version.
+        var post = new Post(-1, 1, null, DateTime.UtcNow);
+        store.RecordMessage(post, [invite], allowReply: false);
+        store.RecordMessage(post with { MessageId = 2 }, [invite], allowReply: true);
+        Assert.Single(store.PendingReplies(-1, Options.Matching));
+
+        var photo = PhotoPost(4);
+        photo.message = $"Join {article}";
+        photo.entities = [new MessageEntityTextUrl { length = 4, url = invite }];
+        source.Posts[-1].AddRange([new Message { id = 3, message = article }, photo,
+            new Message { id = 5, message = invite }]);
+        Assert.True(await worker.RunOnceAsync(source.Chats, default));
+        var reply = Assert.Single(source.Attempts);
+        Assert.Equal(4, reply.Id);
+        Assert.EndsWith("#3", reply.Caption);
+        Assert.Empty(store.PendingReplies(-1, Options.Matching));
+        Assert.Equal(5, store.ReadCheckpoint(-1)?.LastId);
+    }
+
+    [Fact]
     public async Task ImageAndCaptionLinksShareOneCheckpointAndOneReplyPerMessage()
     {
         const string news = "https://news.example/article";
@@ -347,14 +376,14 @@ public class WorkerTests : IDisposable
         using var store = new Store(Database);
         store.BeginChat(-1, "A", 0, false);
         var first = new Post(-1, 1, 11, DateTime.UtcNow);
-        store.RecordLinks(first, [url], allowReply: false);
-        store.RecordLinks(first with { MessageId = 2 }, [url], allowReply: true);
+        store.RecordMessage(first, [url], allowReply: false);
+        store.RecordMessage(first with { MessageId = 2 }, [url], allowReply: true);
         Assert.Empty(store.PendingReplies(-1, Options.Matching));
 
         var image = new ImagePost(-1, 3, 1, null, DateTime.UtcNow, "a.jpg");
         var hash = new Fingerprint([1], new byte[32], 75);
         store.Record(image, hash, null);
-        store.RecordLinks(first with { MessageId = 4, AlbumId = 22 }, [url], allowReply: true);
+        store.RecordMessage(first with { MessageId = 4, AlbumId = 22 }, [url], allowReply: true);
         var copy = image with { MessageId = 5, AlbumId = 22 };
         store.Record(copy, hash, store.FindBest(copy, hash, 50), allowReply: true);
         var reply = Assert.Single(store.PendingReplies(-1, Options.Matching));
@@ -362,9 +391,9 @@ public class WorkerTests : IDisposable
         Assert.False(reply.IsRepeat);
         Assert.Equal((4, 1), (reply.MessageId, reply.FirstSeenId));
         store.CompleteReply(reply, 50);
-        store.RecordLinks(first with { MessageId = 6, AlbumId = null }, [url], allowReply: false);
+        store.RecordMessage(first with { MessageId = 6, AlbumId = null }, [url], allowReply: false);
         Assert.Empty(store.PendingReplies(-1, Options.Matching));
-        store.RecordLinks(first with { MessageId = 7, AlbumId = null }, [url], allowReply: true);
+        store.RecordMessage(first with { MessageId = 7, AlbumId = null }, [url], allowReply: true);
         Assert.True(Assert.Single(store.PendingReplies(-1, Options.Matching)).IsRepeat);
     }
 

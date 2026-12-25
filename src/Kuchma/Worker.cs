@@ -19,7 +19,7 @@ internal sealed class Worker(Settings settings, Store store, ITelegram telegram)
     public async Task<bool> RunOnceAsync(IReadOnlyDictionary<long, string> chats, CancellationToken ct)
     {
         var timer = Stopwatch.StartNew();
-        int messages = 0, images = 0, videos = 0, links = 0, replies = 0;
+        int messages = 0, images = 0, videos = 0, links = 0, texts = 0, replies = 0;
         bool success = true;
         foreach (var (chatId, title) in chats)
         {
@@ -33,6 +33,7 @@ internal sealed class Worker(Settings settings, Store store, ITelegram telegram)
                     images += counts.Images;
                     videos += counts.Videos;
                     links += counts.Links;
+                    texts += counts.Texts;
                     Log.Debug("Processed chat={ChatId} checkpoint={MessageId} history={History}", chatId, message.ID, history);
                 }, ct);
             }
@@ -51,6 +52,14 @@ internal sealed class Worker(Settings settings, Store store, ITelegram telegram)
                     ct.ThrowIfCancellationRequested();
                     try
                     {
+                        // Recheck queued replies when the filters change between runs.
+                        if ((reply.Url != null && !TelegramClient.IsMatchableLink(reply.Url)) ||
+                            (reply.IsText && (settings.Matching.TextSimilarityThreshold == 0 ||
+                                              reply.Score < settings.Matching.TextSimilarityThreshold)))
+                        {
+                            store.CompleteReply(reply, null);
+                            continue;
+                        }
                         var action = store.PrepareReply(reply, settings.Reply.CooldownMinutes);
                         if (action == ReplyAction.Suppress)
                         {
@@ -83,8 +92,8 @@ internal sealed class Worker(Settings settings, Store store, ITelegram telegram)
                 }
             }
         }
-        Log.Information("Poll {Outcome} chats={Chats} messages={Messages} images={Images} links={Links} replies={Replies} videos={Videos} elapsed={ElapsedMs} ms",
-            success ? "completed" : "completed with errors", chats.Count, messages, images, links, replies, videos, timer.ElapsedMilliseconds);
+        Log.Information("Poll {Outcome} chats={Chats} messages={Messages} images={Images} links={Links} replies={Replies} videos={Videos} texts={Texts} elapsed={ElapsedMs} ms",
+            success ? "completed" : "completed with errors", chats.Count, messages, images, links, replies, videos, texts, timer.ElapsedMilliseconds);
         return success;
     }
 
@@ -109,7 +118,25 @@ internal sealed class Worker(Settings settings, Store store, ITelegram telegram)
         _ => null
     };
 
-    private async Task<(int Images, int Links, int Videos)> ProcessAsync(long chatId, MessageBase record, bool history, CancellationToken ct)
+    private PostText? MatchText(Post post, Message message)
+    {
+        double threshold = settings.Matching.TextSimilarityThreshold;
+        if (threshold == 0 || TextMatcher.Normalize(message) is not { } body) return null;
+
+        // Pasted copies have no forward header. Compare the wording in the destination chat in either case.
+        var forward = message.fwd_from;
+        long? source = forward?.from_id switch
+        {
+            PeerChannel { channel_id: > 0 } channel => -TelegramClient.ChannelIdOffset - channel.channel_id,
+            PeerChat { chat_id: > 0 } chat => -chat.chat_id,
+            _ => null
+        };
+        var text = new TextMatcher(body);
+        return new PostText(body, text.WordCount, forward != null, source, forward?.channel_post > 0 ? forward.channel_post : null,
+            store.FindText(post, text, threshold));
+    }
+
+    private async Task<(int Images, int Links, int Videos, int Texts)> ProcessAsync(long chatId, MessageBase record, bool history, CancellationToken ct)
     {
         if (record is not Message message || SkipOwnMessage(message))
         {
@@ -122,26 +149,28 @@ internal sealed class Worker(Settings settings, Store store, ITelegram telegram)
         bool allowReply = settings.Reply.Enabled && !history;
         long? sender = allowReply && settings.Reply.CooldownMinutes > 0 ? SenderId(message) : null;
         var post = new Post(chatId, message.id, albumId, message.date) { SenderId = sender };
-        void SaveText()
+        post = post with { Text = MatchText(post, message) };
+        int texts = post.Text == null ? 0 : 1;
+        void SaveMessage()
         {
-            if (links.Length == 0)
+            if (links.Length == 0 && post.Text == null)
                 store.Advance(chatId, message.id);
             else
-                store.RecordLinks(post, links, allowReply);
+                store.RecordMessage(post, links, allowReply);
         }
 
         if (settings.Video.Enabled && TelegramClient.VideoExtension(message) is { } videoExtension)
         {
             if (await ProcessVideoAsync(post, message, videoExtension, links, allowReply, ct))
-                return (0, links.Length, 1);
-            SaveText();
-            return (0, links.Length, 0);
+                return (0, links.Length, 1, texts);
+            SaveMessage();
+            return (0, links.Length, 0, texts);
         }
 
         if (!TelegramClient.IsImage(message))
         {
-            SaveText();
-            return (0, links.Length, 0);
+            SaveMessage();
+            return (0, links.Length, 0, texts);
         }
 
         var timer = Stopwatch.StartNew();
@@ -169,11 +198,11 @@ internal sealed class Worker(Settings settings, Store store, ITelegram telegram)
             catch (InvalidDataException)
             {
                 Log.Warning("Skipping invalid or unsupported image chat={ChatId} message={MessageId}", chatId, message.id);
-                SaveText();
-                return (0, links.Length, 0);
+                SaveMessage();
+                return (0, links.Length, 0, texts);
             }
             File.Move(temp, path, overwrite: true);
-            var image = new ImagePost(chatId, message.id, mediaId, albumId, message.date, relative) { SenderId = sender };
+            var image = new ImagePost(post, mediaId, relative);
             var best = store.FindBest(image, hash, settings.Matching.MinimumQuality);
             var match = best?.Score >= settings.Matching.SimilarityThreshold ? best : null;
             store.Record(image, hash, match, allowReply, settings.Ollama.Enabled, links);
@@ -185,7 +214,7 @@ internal sealed class Worker(Settings settings, Store store, ITelegram telegram)
             else
                 Log.Information("Image saved chat={ChatId} message={MessageId} match={Match} similarity={Similarity:0.##}% earlier={Earlier} elapsed={ElapsedMs} ms",
                     chatId, message.id, match != null, best.Score, best.MessageId, timer.ElapsedMilliseconds);
-            return (1, links.Length, 0);
+            return (1, links.Length, 0, texts);
         }
         finally
         {
@@ -211,8 +240,7 @@ internal sealed class Worker(Settings settings, Store store, ITelegram telegram)
 
         var timer = Stopwatch.StartNew();
         string stem = $"{post.ChatId}/{post.MessageId}";
-        var preview = new ImagePost(post.ChatId, post.MessageId, doc.id, post.AlbumId, post.PostedAt,
-            stem + ".jpg") { SenderId = post.SenderId };
+        var preview = new ImagePost(post, doc.id, stem + ".jpg");
         string root = settings.Storage.Images;
         string path = Path.Combine(root, preview.RelativePath);
         string original = $"{stem}.{extension}";

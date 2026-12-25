@@ -4,7 +4,7 @@
 
 Start with [appsettings.example.json](../appsettings.example.json) and replace the sample chat IDs. The tables show the **built-in defaults** used when a setting is omitted. The example overrides `Reply.Template` and `Logging.Console`. Names are case-sensitive. Unknown settings fail validation.
 
-The two similarity thresholds, `Ollama.Temperature` and `Ollama.RepeatPenalty` accept decimals. Use whole numbers for other numeric settings. Relative paths start in the directory containing `appsettings.json`. Keep [Telegram credentials](telegram-setup.md#2-set-the-credentials) in environment variables.
+The similarity thresholds, `Ollama.Temperature` and `Ollama.RepeatPenalty` accept decimals. Use whole numbers for other numeric settings. Relative paths start in the directory containing `appsettings.json`. Keep [Telegram credentials](telegram-setup.md#2-set-the-credentials) in environment variables.
 
 After editing, validate the file from the repository root, then restart the worker. This check runs offline.
 
@@ -18,7 +18,7 @@ dotnet run --project src/Kuchma -- --check
 | --- | --- | --- |
 | `DeviceModel` | `kuchma.gif` | Device name shown in Telegram → Settings → Devices. Must contain text. |
 | `Chats` | Required for the worker | Array of unique negative IDs, such as `[-1001234567890, -123]`. [Run `--list-chats`](telegram-setup.md#list-your-chats) to get the IDs before configuring this list. Each chat has its own history. |
-| `IncludeOwnMessages` | `true` | Include your own links, photos and videos. Kuchma skips outgoing GIF and MP4 replies to avoid loops. |
+| `IncludeOwnMessages` | `true` | Include your own text, links, photos and videos. Kuchma skips outgoing GIF and MP4 replies to avoid loops. |
 | `PollingIntervalSeconds` | `60` | Seconds between polls, from `1` to `86400`. |
 | `InitialHistoryLimit` | `1000` | Legacy setting. Limits how many messages to read when resuming an interrupted import. Must be at least `0`. New chats always start at the latest message. |
 
@@ -28,6 +28,7 @@ dotnet run --project src/Kuchma -- --check
 | --- | --- | --- |
 | `SimilarityThreshold` | `95` | Minimum image similarity in percent, above `0` and up to `100`. A score equal to the threshold qualifies. URLs always require an exact match. |
 | `MinimumQuality` | `50` | Minimum PDQ fingerprint quality for both images or both frames in a pair, from `0` to `100`. Identical files match even below this limit. |
+| `TextSimilarityThreshold` | `95` | Minimum [text similarity](workflow.md#text-matching) in percent for messages and captions, up to `100`. Set `0` to disable new text storage and matching. |
 
 ## Video
 
@@ -57,8 +58,8 @@ Kuchma checks the captions and media files when `Reply.Enabled` is `true`.
 | `CooldownMinutes` | `60` | Window for a repeat warning and duration of silence after the warning, per sender, content and chat. Set to `0` to disable both. [See the timeline](workflow.md#bot-protection-and-cooldown). |
 | `ShameVideo` | `assets/repeat/shame.mp4` | Warning MP4. It can be silent. Required when the cooldown is enabled. |
 | `ShameTemplate` | `no-no-no` | Warning caption. Must contain text when the cooldown is enabled. |
-| `Template` | See below | Caption for image and video matches below 100%. Must include `{similarity}`. |
-| `ExactTemplate` | See below | Caption for 100% image and video matches and repeated URLs. Must contain text. |
+| `Template` | See below | Caption for text, image and video matches below 100%. Must include `{similarity}`. |
+| `ExactTemplate` | See below | Caption for 100% text, image and video matches and repeated URLs. Must contain text. |
 | `Animation` | Unset | Legacy path to a single GIF. Used only when `Animations` is omitted. |
 | `LinkTemplate` | Unset | Legacy fallback for `ExactTemplate`. An explicit `ExactTemplate` takes priority. |
 
@@ -102,7 +103,7 @@ Kuchma validates these settings even when analysis is off. Matching works indepe
 
 | Setting | Default | What it controls |
 | --- | --- | --- |
-| `Database` | `data/kuchma.db` | SQLite file for checkpoints, links, fingerprints, descriptions, replies and cooldowns. |
+| `Database` | `data/kuchma.db` | SQLite file for checkpoints, normalized text, forward metadata, links, fingerprints, descriptions, replies and cooldowns. |
 | `Images` | `data/images` | Folder for images, video previews and any kept originals, organized by chat ID. |
 | `RetentionDays` | `30` | Days to keep files after download, from `0` to `365000`. Set to `0` to keep them indefinitely. Cleanup preserves files with pending work and keeps the matching history in SQLite. |
 

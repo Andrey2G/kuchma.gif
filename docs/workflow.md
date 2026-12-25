@@ -2,12 +2,34 @@
 
 1. **First poll.** For each new chat, Kuchma saves the latest message ID and skips existing posts.
 2. **Poll for new messages.** Every 60 seconds by default, Kuchma reads newer posts in order. It includes your own posts unless `Telegram.IncludeOwnMessages` is `false`. It skips outgoing GIF and MP4 replies to avoid loops.
-3. **Compare within the chat.** Kuchma compares each URL, image or enabled video upload with earlier posts of the same type outside the same album.
-4. **Save progress.** Kuchma stores links, fingerprints, matches and the last processed message ID in SQLite. Dry runs count toward future matches. Skipped messages also advance the checkpoint.
+3. **Compare within the chat.** Kuchma compares text, URLs, images and enabled video uploads with earlier posts of the same type outside the same album. Messages and media captions share one text history.
+4. **Save progress.** Kuchma stores normalized text, links, fingerprints, matches and the last processed message ID in SQLite. Dry runs count toward future matches. Skipped messages also advance the checkpoint.
 
-**Links** must match exactly, including case, query parameters, fragments and trailing slashes. Kuchma reads the destination of linked text and stores URLs without opening them.
+**Links** must match exactly, including case, query parameters, fragments and trailing slashes. Kuchma reads the destination of linked text and stores eligible URLs without opening them.
+
+Kuchma ignores these Telegram links, including destinations hidden behind caption text, on `t.me`, `telegram.me` and `telegram.dog`.
+
+- [Chat and folder invitations](https://core.telegram.org/api/links#chat-invite-links) such as `t.me/+<hash>`, `t.me/joinchat/<hash>` and `t.me/addlist/<slug>`.
+- Channel subscriptions such as `t.me/News`, `t.me/s/News` and `News.t.me`. Telegram uses the [same username format](https://core.telegram.org/api/links#public-username-links) for profiles, so username-only profile links are skipped too.
+- Bot referrals such as `t.me/NewsBot?start=campaign` and `t.me/NewsBot/app?startapp=campaign`.
+
+Links to specific posts such as `t.me/News/42` and `t.me/c/1234567890/42`, numeric phone links and article URLs remain eligible.
 
 **Images** score 100% for identical files. Otherwise, both PDQ fingerprints need a quality score of at least 50 and a similarity of at least 95% with the [default settings](configuration.md#matching).
+
+## Text matching
+
+A reader forwards a story from channel A. Another reader pastes a slightly edited version from channel B into the same group. Kuchma compares their wording and links the second post to the earliest qualifying message in that group. It never needs to visit the source channels.
+
+1. Remove URLs, @mentions and short linked subscription labels. Ignore capitalization, punctuation and spacing. Keep numbers. Skip protected and expiring messages.
+2. Require at least 12 words and 80 letters or digits after cleanup. Han and kana characters count individually.
+3. Compare consecutive three-word phrases. Each occurrence can match once. The score is twice the number of shared phrases divided by the total number of phrases in both messages, expressed as a percentage. If two 22-word messages share 19 of their 20 phrases, they score 95% and qualify at the default threshold.
+
+This detects copied wording and small edits. A translation or a rewrite can fall below the threshold. The score alone cannot establish who wrote a message.
+
+Pastes have no reliable source marker, so the local `texts` table includes **all qualifying messages and captions**, including ordinary conversation. It stores normalized wording, the forward flag, source group or channel and post IDs when available, and the match result. The matcher logs IDs and scores without logging message bodies. It runs locally, independently of Ollama and image OCR.
+
+Text history starts with the next processed post after upgrade. Set [`Matching.TextSimilarityThreshold`](configuration.md#matching) to `0` to stop storing and comparing new text. Existing rows remain in SQLite.
 
 ## Video matching
 
@@ -31,7 +53,7 @@ If analysis fails, Kuchma retries on later polls. After the initial attempt and 
 
 ## When does Kuchma reply?
 
-Replies are off by default. With `Reply.Enabled` set to `true`, Kuchma sends at most one reply per message or album. A matching image or video takes priority over a repeated URL in its caption. Channel replies appear as comments in the linked discussion.
+Replies are off by default. With `Reply.Enabled` set to `true`, Kuchma sends at most one reply per message or album. Within a message, a matching image or video takes priority, followed by matching text and then a repeated URL. Channel replies appear as comments in the linked discussion.
 
 Normal replies count earlier posts by **any sender in the same chat**. A warning or an active cooldown takes priority.
 
@@ -40,7 +62,7 @@ Normal replies count earlier posts by **any sender in the same chat**. A warning
 | First appearance in the chat | None |
 | First repost | Random GIF |
 | Later reposts outside the cooldown | `kuchma.mp4` with sound |
-| Same sender repeats the same image, video or URL within 60 minutes of a normal reply | `shame.mp4` with “no-no-no” once |
+| Same sender repeats the same text, image, video or URL within 60 minutes of a normal reply | `shame.mp4` with “no-no-no” once |
 | Further copies during the 60 minutes after the warning | None. Copies still count and never extend the timer. |
 
 ## Bot protection and cooldown

@@ -5,15 +5,6 @@ namespace Kuchma;
 
 internal sealed partial class Store
 {
-    public void RecordLinks(Post post, string[] links, bool allowReply)
-    {
-        using var transaction = connection.BeginTransaction();
-        SaveLinks(post, links, allowReply, transaction);
-        Advance(post.ChatId, post.MessageId, transaction);
-        transaction.Commit();
-    }
-
-    // Image captions use the image transaction so the checkpoint covers the entire message.
     private void SaveLinks(Post post, string[] links, bool allowReply, SqliteTransaction transaction)
     {
         foreach (string url in links)

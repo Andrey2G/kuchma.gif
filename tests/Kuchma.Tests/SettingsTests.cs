@@ -17,6 +17,7 @@ public class SettingsTests
         Assert.True(Valid.Telegram.IncludeOwnMessages);
         Assert.Equal(60, Valid.Telegram.PollingIntervalSeconds);
         Assert.Equal(95, Valid.Matching.SimilarityThreshold);
+        Assert.Equal(95, Valid.Matching.TextSimilarityThreshold);
     }
 
     [Fact]
@@ -72,6 +73,16 @@ public class SettingsTests
     public void RejectsInvalidThreshold(double threshold) =>
         Assert.Throws<InvalidDataException>(() =>
             (Valid with { Matching = new() { SimilarityThreshold = threshold } }).Validate());
+
+    [Fact]
+    public void ValidatesTextThresholdAndAllowsDisablingIt()
+    {
+        (Valid with { Matching = new() { TextSimilarityThreshold = 0 } }).Validate();
+        (Valid with { Matching = new() { TextSimilarityThreshold = 100 } }).Validate();
+        foreach (double threshold in new[] { -1, double.NaN, 100.01 })
+            Assert.Throws<InvalidDataException>(() =>
+                (Valid with { Matching = new() { TextSimilarityThreshold = threshold } }).Validate());
+    }
 
     [Fact]
     public void RequiresDistinctGroupsOrChannels()

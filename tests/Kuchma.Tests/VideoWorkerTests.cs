@@ -100,6 +100,17 @@ public sealed class VideoWorkerTests : IDisposable
     }
 
     [FfmpegFact]
+    public async Task VideoCaptionMatchesEarlierTextAndTheVideoWinsOnTheNextCopy()
+    {
+        const string report = "The community center will host the first public exhibition of the new railway " +
+            "models on Sunday morning in the main hall.";
+        source.Posts[-1].AddRange([new Message { id = 1, message = report }, Video(2, caption: report),
+            Video(3, caption: report)]);
+        await Poll();
+        Assert.Equal([("text", 1), ("video", 2)], source.Replies.Select(r => (r.Post.Kind, r.Post.FirstSeenId)));
+    }
+
+    [FfmpegFact]
     public async Task VideoWinsOverCaptionOncePerAlbumAndCooldownSurvivesRestart()
     {
         var original = Video(1, sender: source.UserId, caption: Url);

@@ -28,6 +28,67 @@ public class TelegramLinkTests
     }
 
     [Fact]
+    public void SkipsChatAndFolderInvitesInPlainTextAndCaptionEntities()
+    {
+        const string visible = "telegram.me/joinchat/Old_Invite";
+        const string article = "https://news.example/story";
+        var message = new Message
+        {
+            media = new MessageMediaPhoto { photo = new Photo { id = 42 } },
+            message = $"{visible} Join {article} t.me/+AbC-123 https://T.ME/addlist/Folder?x=1 " +
+                      "http://www.telegram.me/JOINCHAT/AbC/ https://t.me/%2BAbC#section",
+            entities =
+            [
+                new MessageEntityUrl { length = visible.Length },
+                new MessageEntityTextUrl { offset = visible.Length + 1, length = 4, url = "https://telegram.dog/+AbC" }
+            ]
+        };
+        Assert.Equal([article], TelegramClient.ExtractLinks(message));
+    }
+
+    [Fact]
+    public void SkipsPublicSubscriptionAndBotLinksInTextAndBehindLabels()
+    {
+        const string visible = "t.me/News";
+        const string article = "https://news.example/article?ref=me";
+        var message = new Message
+        {
+            message = $"{visible} Subscribe Launch {article} https://T.ME/s/News/ https://News.t.me " +
+                      "http://www.telegram.me/News_Name/?utm_source=post t.me/SomeBot?start=123 " +
+                      "t.me/SomeBot?startgroup=foo telegram.dog/SomeBot?startchannel&admin=add_admins " +
+                      "SomeBot.t.me/?ref=user t.me/SomeBot/Game?mode=compact&startapp=campaign",
+            entities =
+            [
+                new MessageEntityUrl { length = visible.Length },
+                new MessageEntityTextUrl { offset = visible.Length + 1, length = 9, url = "https://t.me/News" },
+                new MessageEntityTextUrl { offset = visible.Length + 11, length = 6, url = "t.me/SomeBot?ref=user" }
+            ]
+        };
+        Assert.Equal([article], TelegramClient.ExtractLinks(message));
+    }
+
+    [Fact]
+    public void KeepsTelegramPostsThreadsAndServiceLinksWithTheirOriginalParameters()
+    {
+        string[] urls = ["t.me/News/42?single&comment=8", "https://t.me/c/123/4/5", "t.me/News/34/56",
+            "https://T.ME/s/News/123/?ref=abc", "News.t.me/42?startapp=code", "telegram.me/News/42",
+            "https://t.me/News/s/4", "https://t.me/News?album=4", "https://t.me/NewsBot/123?start=abc",
+            "https://t.me/addstickers/Faces", "https://t.me/share?url=https://news.example",
+            "https://t.me/iv?url=https://news.example", "https://t.me.example/Bot?start=abc"];
+        Assert.Equal(urls, TelegramClient.ExtractLinks(new Message { message = string.Join(' ', urls) }));
+    }
+
+    [Fact]
+    public void KeepsTelegramPostsContactsAndUnrelatedUrlsWithInviteLikeText()
+    {
+        string[] urls = ["t.me/News/42", "https://t.me/c/123/456",
+            "https://t.me/+12025550123?profile", "https://t.me/joinchatNews/42",
+            "https://t.me.example/+AbC", "https://example.org/joinchat/AbC",
+            "https://example.org/out?next=https://t.me/+AbC"];
+        Assert.Equal(urls, TelegramClient.ExtractLinks(new Message { message = string.Join(' ', urls) }));
+    }
+
+    [Fact]
     public void KeepsMixedLinksInTextOrderAndPreservesNestedDestinationParameters()
     {
         const string first = "www.example.org/story";

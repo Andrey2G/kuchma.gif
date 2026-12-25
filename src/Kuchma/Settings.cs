@@ -37,6 +37,8 @@ internal sealed record Settings
         if (!double.IsFinite(Matching.SimilarityThreshold) || Matching.SimilarityThreshold is <= 0 or > 100
             || Matching.MinimumQuality is < 0 or > 100)
             throw new InvalidDataException("Invalid matching threshold or minimum quality.");
+        if (!double.IsFinite(Matching.TextSimilarityThreshold) || Matching.TextSimilarityThreshold is < 0 or > 100)
+            throw new InvalidDataException("Matching.TextSimilarityThreshold must be between 0 and 100.");
         if (Storage.RetentionDays is < 0 or > 365000 || string.IsNullOrWhiteSpace(Storage.Database)
             || string.IsNullOrWhiteSpace(Storage.Images))
             throw new InvalidDataException("Check storage paths and retention.");
@@ -66,6 +68,7 @@ internal sealed record MatchingSettings
 {
     public double SimilarityThreshold { get; init; } = 95;
     public int MinimumQuality { get; init; } = 50;
+    public double TextSimilarityThreshold { get; init; } = TextMatcher.Threshold;
 }
 
 internal sealed record VideoSettings

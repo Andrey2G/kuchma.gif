@@ -117,7 +117,7 @@ The example sets `Logging.Console` to `false`, so `--login`, `--once` and `--run
 
 | Setting | Default | What it controls |
 | --- | --- | --- |
-| `Level` | `Information` | Minimum severity. Choose `Verbose`, `Debug`, `Information`, `Warning`, `Error` or `Fatal`. `Critical` also means `Fatal`. Use `Information` for post results and `Debug` for checkpoints. |
+| `Level` | `Information` | Minimum severity. Choose `Verbose`, `Debug`, `Information`, `Warning`, `Error` or `Fatal`. `Critical` also means `Fatal`. Use `Information` for [match details](troubleshooting.md#why-did-these-posts-match) and `Debug` for checkpoints. |
 | `Console` | `true` | Set to `true` to also print log entries to the terminal or systemd journal. |
 | `File` | `logs/kuchma.log` | Active log file. The name must end in `.log` and stays the same after rotation. |
 | `MaxFileSizeMB` | `10` | Rotate the log before the next entry once it reaches this size in MB. Minimum `1`. |

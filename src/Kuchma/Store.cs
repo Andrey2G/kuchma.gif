@@ -1,3 +1,4 @@
+using System.Data;
 using Microsoft.Data.Sqlite;
 
 namespace Kuchma;
@@ -160,7 +161,7 @@ internal sealed partial class Store : IDisposable
         using var query = Command("SELECT last_message_id, history_boundary FROM chats WHERE chat_id=$chat",
             ("$chat", chatId));
         using var reader = query.ExecuteReader();
-        return reader.Read() ? new(reader.GetInt32(0), reader.GetInt32(1)) : null;
+        return reader.Read() ? new(reader.GetInt32("last_message_id"), reader.GetInt32("history_boundary")) : null;
     }
 
     public Checkpoint BeginChat(long chatId, string title, int boundary, bool backfill)

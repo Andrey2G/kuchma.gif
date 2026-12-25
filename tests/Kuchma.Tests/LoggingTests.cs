@@ -118,7 +118,97 @@ public sealed class LoggingTests : IDisposable
         var entries = lines.Where(line => line.Contains("firstSeen=")).ToList();
         Assert.Equal(4, entries.Count);
         Assert.All(entries, line => Assert.Contains("firstSeen=https://t.me/c/1234567890/42 ", line));
+        Assert.All(entries, line => Assert.Contains("previousMessage=42", line));
+        Assert.Contains(entries, line => line.Contains("current=https://t.me/c/1234567890/58 reason=exact-url linkIndex=1"));
         Assert.DoesNotContain(lines, line => line.Contains(url));
+    }
+
+    [Fact]
+    public async Task TextAndLinksIdentifyWhyAndWhichEarlierMessageWithoutLoggingTheContent()
+    {
+        const string libraryNotice = "A private library opens its renovated reading room on Monday " +
+            "and invites local families to explore the new science collection this weekend.";
+        const string url = "https://private.example/?token=SECRET";
+        var source = new WorkerTests.Source();
+        using var store = new Store(":memory:");
+        store.BeginChat(-1, "A", 0, false);
+        source.Posts[-1].AddRange([
+            new Message { id = 41, message = libraryNotice },
+            new Message { id = 42, message = url },
+            new Message { id = 43, message = libraryNotice.Replace("A private", "Our private") },
+            new Message { id = 44, message = libraryNotice.ToUpperInvariant() },
+            new Message { id = 45, message = $"https://other.example {url}" }
+        ]);
+        var original = Log.Logger;
+        using var logger = Options.CreateLogger();
+        Log.Logger = logger;
+        try
+        {
+            Assert.True(await new Worker(new Settings(), store, source).RunOnceAsync(source.Chats, default));
+        }
+        finally
+        {
+            Log.Logger = original;
+        }
+
+        var lines = File.ReadAllLines(PathToLog);
+        var partial = Assert.Single(lines, line => line.Contains("Text chat=-1 message=43 "));
+        Assert.Contains("similarity=95% firstSeen=41 queued=False previousMessage=41", partial);
+        Assert.Contains("reason=three-word-phrases shared=19 currentPhrases=20 previousPhrases=20 threshold=95%", partial);
+        Assert.Contains(lines, line => line.Contains("previousMessage=41 current=44 reason=identical-normalized-text words=22"));
+        Assert.Contains(lines, line => line.Contains("previousMessage=42 current=45 reason=exact-url linkIndex=2"));
+        Assert.DoesNotContain(lines, line => line.Contains("private", StringComparison.OrdinalIgnoreCase) || line.Contains("SECRET"));
+    }
+
+    [Fact]
+    public void LogsActualAlbumPairsAndUncappedScoresForTheFirstQualifyingPost()
+    {
+        using var store = new Store(":memory:");
+        store.BeginChat(-1, "A", 0, false);
+        var settings = new Settings { Video = new() { Enabled = true } };
+        string body = string.Join(' ', Enumerable.Range(1, 21).Select(i => $"private{i}"));
+        PostPart Part(int id, long album, byte file, byte fill, string caption = "", bool video = false)
+        {
+            var image = new ImagePost(-1, id, id, album, DateTime.UnixEpoch, $"{id}.jpg");
+            var hash = new Fingerprint([file], Enumerable.Repeat(fill, 32).ToArray(), 100);
+            var frame = new VideoFrame(new byte[32], 100);
+            frame.Pdq[0] = fill;
+            VideoDetails? clip = video ? new(new(10, [frame, frame, frame]), [file], null) : null;
+            return new PostPart(image, caption, [], new MediaFile(image, hash, false, clip));
+        }
+        var original = Log.Logger;
+        using var logger = Options.CreateLogger();
+        Log.Logger = logger;
+        try
+        {
+            store.RecordPost([Part(41, 10, 1, 0, "first " + body), Part(43, 10, 2, 255),
+                Part(44, 10, 3, 0, video: true)], 44, settings, false);
+            // An exact later copy must not replace the original earlier post in the log.
+            store.RecordPost([Part(61, 11, 2, 255, "later " + body), Part(62, 11, 4, 15, video: true),
+                Part(63, 11, 5, 0)], 63, settings, false);
+            store.RecordPost([Part(102, 12, 2, 255, "later " + body), Part(103, 12, 4, 15, video: true),
+                Part(104, 12, 5, 0)], 104, settings, true);
+            store.RecheckPendingPosts(-1, settings);
+            Assert.DoesNotContain("Post rechecked", File.ReadAllText(PathToLog));
+            store.RecordPost([Part(105, 10, 6, 42)], 105, settings, false);
+            store.RecheckPendingPosts(-1, settings);
+        }
+        finally
+        {
+            Log.Logger = original;
+        }
+
+        var lines = File.ReadAllLines(PathToLog);
+        var matched = Assert.Single(lines, line => line.Contains("Post saved chat=-1 message=102 "));
+        Assert.Contains("similarity=95% firstSeen=41 queued=True previousMessage=41 current=102", matched);
+        Assert.Contains("reason=whole-post caption=95% (three-word phrases, min 95%)", matched);
+        Assert.Contains("image 102->43 identical SHA-256 100%", matched);
+        Assert.Contains("video 103->44 sampled frame PDQ 98.44% (min 90%)", matched);
+        Assert.Contains("image 104->41 PDQ 100% (min 95%)", matched);
+        var changed = Assert.Single(lines, line => line.Contains("Post rechecked chat=-1 message=102 "));
+        Assert.Contains("similarity=100% firstSeen=61 queued=True previousMessage=61", changed);
+        Assert.Contains("video 103->62 identical SHA-256 100%", changed);
+        Assert.DoesNotContain(lines, line => line.Contains("private"));
     }
 
     [Fact]
@@ -173,6 +263,7 @@ public sealed class LoggingTests : IDisposable
         Assert.DoesNotContain("Text chat=-1 message=2 match=True", text);
         Assert.Contains("texts=2", text);
         Assert.Contains("Post saved chat=-1 message=2 images=1 videos=0 match=True similarity=100%", text);
+        Assert.Contains("previousMessage=1 current=2 reason=whole-post caption=identical-normalized-text pairs=[image 2->1 identical SHA-256 100%]", text);
         Assert.Contains("Reply sent chat=-1 message=2", text);
         Assert.Contains("firstSeen=1 action=Normal", text);
         Assert.Contains("action=Shame", text);

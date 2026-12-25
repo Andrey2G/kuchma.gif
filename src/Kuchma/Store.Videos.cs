@@ -1,3 +1,4 @@
+using System.Data;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
@@ -30,13 +31,13 @@ internal sealed partial class Store
             """, ("$chat", post.ChatId), ("$sha", sha), ("$message", post.MessageId));
         using var row = query.ExecuteReader();
         if (!row.Read()) return null;
-        var path = ImagePath(root, post.ChatId, row.GetInt32(0), row.GetString(1));
+        var path = ImagePath(root, post.ChatId, row.GetInt32("message_id"), row.GetString("file_path"));
         if (!File.Exists(path)) return null;
         using var preview = File.OpenRead(path);
-        if (!SHA256.HashData(preview).AsSpan().SequenceEqual((byte[])row[4])) return null;
+        if (!SHA256.HashData(preview).AsSpan().SequenceEqual(row.GetFieldValue<byte[]>("preview_sha256"))) return null;
         preview.Position = 0;
         using var output = File.Create(destination);
         preview.CopyTo(output);
-        return new(row.GetDouble(2), JsonSerializer.Deserialize<VideoFrame[]>(row.GetString(3))!);
+        return new(row.GetDouble("duration"), JsonSerializer.Deserialize<VideoFrame[]>(row.GetString("frames"))!);
     }
 }

@@ -71,7 +71,8 @@ internal sealed class Worker(Settings settings, Store store, ITelegram telegram)
                         if (action == ReplyAction.Suppress)
                         {
                             store.CompleteReply(reply, null, action);
-                            Log.Information("Reply suppressed by cooldown chat={ChatId} message={MessageId}", chatId, reply.MessageId);
+                            Log.Information("Reply suppressed by cooldown chat={ChatId} message={MessageId} type={Type} previousMessage={PreviousMessageId} firstSeen={FirstSeen:l}",
+                                chatId, reply.MessageId, reply.Kind, reply.FirstSeenId, TelegramClient.FirstSeenReference(chatId, reply.FirstSeenId));
                             continue;
                         }
                         var (media, template) = action == ReplyAction.Shame
@@ -85,9 +86,10 @@ internal sealed class Worker(Settings settings, Store store, ITelegram telegram)
                             continue;
                         }
                         replies++;
-                        Log.Information("Reply sent chat={ChatId} message={MessageId} type={Type} media={Media} firstSeen={FirstSeen:l} action={Action}",
+                        Log.Information("Reply sent chat={ChatId} message={MessageId} type={Type} media={Media} firstSeen={FirstSeen:l} action={Action} previousMessage={PreviousMessageId} current={Current:l} similarity={Similarity:0.##}%",
                             chatId, reply.MessageId, reply.Kind, Path.GetFileName(media),
-                            TelegramClient.FirstSeenReference(chatId, reply.FirstSeenId), action);
+                            TelegramClient.FirstSeenReference(chatId, reply.FirstSeenId), action, reply.FirstSeenId,
+                            TelegramClient.FirstSeenReference(chatId, reply.MessageId), reply.Score);
                     }
                     catch (Exception error) when (!ct.IsCancellationRequested)
                     {

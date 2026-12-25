@@ -81,14 +81,18 @@ internal sealed class TextMatcher
     }
 
     // Sørensen–Dice similarity of consecutive three-word phrases. Each occurrence can match only once.
-    public double Similarity(string candidate)
+    public double Similarity(string candidate) => Similarity(candidate, out _, out _);
+
+    public double Similarity(string candidate, out int shared, out int previousPhrases)
     {
+        shared = previousPhrases = Math.Max(0, WordCount - 2);
         if (Body == candidate) return 100;
         var words = candidate.Split(' ');
+        previousPhrases = Math.Max(0, words.Length - 2);
+        shared = 0;
         if (WordCount < 3 || words.Length < 3) return 0;
 
         var used = new Dictionary<(string, string, string), int>();
-        int shared = 0;
         for (int i = 2; i < words.Length; i++)
         {
             var phrase = (words[i - 2], words[i - 1], words[i]);

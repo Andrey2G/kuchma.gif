@@ -1,3 +1,4 @@
+using System.Data;
 using System.Text.RegularExpressions;
 using Serilog;
 
@@ -33,10 +34,12 @@ internal sealed partial class Store
         {
             while (rows.Read())
             {
-                var path = ImagePath(settings.Images, rows.GetInt64(1), rows.GetInt32(2), rows.GetString(3));
-                var original = rows.IsDBNull(4) ? null :
-                    ImagePath(settings.Images, rows.GetInt64(1), rows.GetInt32(2), rows.GetString(4), video: true);
-                expired.Add((rows.GetInt64(0), path, original));
+                long chatId = rows.GetInt64("chat_id");
+                int messageId = rows.GetInt32("message_id");
+                var path = ImagePath(settings.Images, chatId, messageId, rows.GetString("file_path"));
+                var original = rows.IsDBNull("original_path") ? null :
+                    ImagePath(settings.Images, chatId, messageId, rows.GetString("original_path"), video: true);
+                expired.Add((rows.GetInt64("id"), path, original));
             }
         }
         int removed = 0;

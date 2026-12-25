@@ -1,3 +1,4 @@
+using System.Data;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
 
@@ -142,14 +143,15 @@ public sealed class PostMigrationTests : IDisposable
         using var db = OpenDatabase();
         using var query = db.CreateCommand();
         query.CommandText = """
-            SELECT p.message_id, image_count, video_count, complete, COUNT(m.message_id)
+            SELECT p.message_id, image_count, video_count, complete, COUNT(m.message_id) AS member_count
             FROM posts p JOIN post_items m ON p.chat_id=m.chat_id AND p.message_id=m.post_id
             GROUP BY p.message_id ORDER BY p.message_id
             """;
         using var reader = query.ExecuteReader();
         var posts = new List<(int Id, int Images, int Videos, bool Complete, int Members)>();
         while (reader.Read())
-            posts.Add((reader.GetInt32(0), reader.GetInt32(1), reader.GetInt32(2), reader.GetBoolean(3), reader.GetInt32(4)));
+            posts.Add((reader.GetInt32("message_id"), reader.GetInt32("image_count"), reader.GetInt32("video_count"),
+                reader.GetBoolean("complete"), reader.GetInt32("member_count")));
         Assert.Equal([(10,1,0,true,1), (11,1,0,true,1), (20,1,0,true,1), (30,1,1,true,2),
             (40,1,0,false,1), (50,1,0,false,2)], posts);
     }
@@ -162,16 +164,21 @@ public sealed class PostMigrationTests : IDisposable
         var settings = new Settings { Video = new() { Enabled = true } };
         PostMatch? Find(PostMedia[] media, string caption = "") =>
             store.FindPost(next, new PostContext(media, caption), settings);
+        static void CheckMatch(PostMatch? match, int firstSeen, bool repeated)
+        {
+            Assert.NotNull(match);
+            Assert.Equal((firstSeen, 100d, repeated), (match.FirstSeenId, match.Score, match.IsRepeat));
+        }
 
-        Assert.Equal(new PostMatch(10, 100, true), Find([Photo(1)]));
-        Assert.Equal(new PostMatch(20, 100, false), Find([Photo(2)], Caption));
+        CheckMatch(Find([Photo(1)]), 10, true);
+        CheckMatch(Find([Photo(2)], Caption), 20, false);
         Assert.Null(Find([Photo(2)]));
         var reencoded = new PostMedia(Photo(8).Hash, Clip);
-        Assert.Equal(new PostMatch(30, 100, false), Find([reencoded, Photo(3)], Caption + " " + Second));
+        CheckMatch(Find([reencoded, Photo(3)], Caption + " " + Second), 30, false);
         Assert.Null(Find([Photo(3)], Caption));
         Assert.Null(Find([Photo(6)]));
         Assert.Null(Find([Photo(7)]));
         Assert.Null(store.FindText(next, new TextMatcher(Caption), TextMatcher.Threshold));
-        Assert.Equal(new PostMatch(60, 100, false), store.FindText(next, new TextMatcher(Second), TextMatcher.Threshold));
+        CheckMatch(store.FindText(next, new TextMatcher(Second), TextMatcher.Threshold), 60, false);
     }
 }

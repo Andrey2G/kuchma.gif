@@ -21,6 +21,26 @@ The [example settings](../appsettings.example.json) send application logs to `lo
 | Ollama stays idle | [Check the endpoint and model](QUICKSTART.md#image-descriptions-with-ollama). Test with a new photo after enabling analysis. Identical files in the same chat reuse saved descriptions. |
 | `Ollama analysis failed` | Check the failure stage and [requeue the image](#retry-failed-ollama-images) after correcting the problem. |
 
+## Why did these posts match?
+
+At `Information` level, look for `match=True` on a `Post saved`, `Text` or `Link` entry. Use `current` and `firstSeen` to open both posts in Telegram. Basic groups show numeric IDs instead. The example below wraps one log line for readability.
+
+```text
+Post saved chat=-1001234567890 message=102 images=2 videos=0 match=True
+similarity=95% firstSeen=https://t.me/c/1234567890/41 queued=True
+previousMessage=41 current=https://t.me/c/1234567890/102 reason=whole-post
+caption=95% (three-word phrases, min 95%)
+pairs=[image 102->43 identical SHA-256 100%, image 103->41 PDQ 98.44% (min 95%)]
+```
+
+The album starts at message 102. Its first photo is identical to photo 43 in the earlier album starting at 41. The second photo matches photo 41 visually. The caption sets the overall score of 95%.
+
+- `pairs` lists current → earlier Telegram message IDs. SHA-256 indicates identical files. PDQ measures visual similarity for photos or sampled video frames. Even a 100% PDQ score can come from different files.
+- `caption` shows the wording score, `identical-normalized-text`, `both-empty` or `disabled`.
+- Standalone text entries report identical normalized wording or counts of shared three-word phrases and the totals for each message.
+- `reason=exact-url` identifies a repeated link. `linkIndex=2` means the second distinct eligible destination in the current message. Match logs omit the URL itself and the message body.
+- `queued=True` means a reply was scheduled. A `Post rechecked` entry can update or cancel that match before sending. Check `Reply sent` or `Reply suppressed by cooldown` for the outcome.
+
 ## Retry failed Ollama images
 
 `image=4` identifies a SQLite row for an image or video preview. For video retries, enable both `Video.Enabled` and `Video.AnalyzeWithOllama`. A `pending` image retries automatically on a later poll. With `Ollama.MaxRetries` set to `3`, a fourth failure marks it `failed`. Restarting preserves the count. A model load failure or worker shutdown does not consume a retry.

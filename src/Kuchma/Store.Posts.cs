@@ -1,3 +1,4 @@
+using System.Data;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Serilog;
@@ -92,18 +93,19 @@ internal sealed partial class Store
 
     private static PostMedia ReadMedia(SqliteDataReader row)
     {
-        var hash = new Fingerprint((byte[])row[2], (byte[])row[3], row.GetInt32(4));
-        VideoFingerprint? video = row.IsDBNull(5) ? null :
-            new(row.GetDouble(5), JsonSerializer.Deserialize<VideoFrame[]>(row.GetString(6))!);
-        return new(hash, video);
+        var hash = new Fingerprint(row.GetFieldValue<byte[]>("sha256"), row.GetFieldValue<byte[]>("pdq_hash"),
+            row.GetInt32("pdq_quality"));
+        VideoFingerprint? video = row.IsDBNull("duration") ? null :
+            new(row.GetDouble("duration"), JsonSerializer.Deserialize<VideoFrame[]>(row.GetString("frames"))!);
+        return new(hash, video, row.GetInt32("member_message_id"));
     }
 
     // Members arriving after a quiet poll extend the same post, even after a restart.
     private (Post Root, string Caption, int Members, long? RandomId, bool Sent) ReadPost(Post root, List<PostMedia> media)
     {
         using var query = Command("""
-            SELECT p.message_id,p.caption,i.sha256,i.pdq_hash,i.pdq_quality,v.duration,v.frames,
-                   p.posted_at,p.random_id,p.reply_status,p.album_id
+            SELECT p.message_id AS post_message_id, p.caption, p.posted_at, p.random_id, p.reply_status, p.album_id,
+                   m.message_id AS member_message_id, i.sha256, i.pdq_hash, i.pdq_quality, v.duration, v.frames
             FROM posts p JOIN post_items m ON m.chat_id=p.chat_id AND m.post_id=p.message_id
             LEFT JOIN images i ON i.chat_id=m.chat_id AND i.message_id=m.message_id
             LEFT JOIN videos v ON v.image_id=i.id
@@ -112,16 +114,21 @@ internal sealed partial class Store
             """, ("$chat", root.ChatId), ("$album", root.AlbumId), ("$id", root.MessageId));
         using var rows = query.ExecuteReader();
         if (!rows.Read()) return (root, "", 0, null, false);
-        root = root with { MessageId = rows.GetInt32(0), PostedAt = rows.GetDateTime(7),
-            AlbumId = rows.IsDBNull(10) ? null : rows.GetInt64(10) };
-        string caption = rows.GetString(1);
-        long? random = rows.IsDBNull(8) ? null : rows.GetInt64(8);
-        bool sent = rows.GetString(9) == "sent";
+        root = root with
+        {
+            MessageId = rows.GetInt32("post_message_id"),
+            PostedAt = rows.GetDateTime("posted_at"),
+            AlbumId = rows.IsDBNull("album_id") ? null : rows.GetInt64("album_id")
+        };
+        string caption = rows.GetString("caption");
+        long? random = rows.IsDBNull("random_id") ? null : rows.GetInt64("random_id");
+        bool sent = rows.GetString("reply_status") == "sent";
         int members = 0;
         do
         {
             members++;
-            if (!rows.IsDBNull(2) && rows[3] is byte[] { Length: 32 } && !rows.IsDBNull(4)) media.Add(ReadMedia(rows));
+            if (!rows.IsDBNull("sha256") && rows["pdq_hash"] is byte[] { Length: 32 } && !rows.IsDBNull("pdq_quality"))
+                media.Add(ReadMedia(rows));
         } while (rows.Read());
         return (root, caption, members, random, sent);
     }
@@ -130,7 +137,8 @@ internal sealed partial class Store
     {
         int videos = context.Media.Count(m => m.Video != null);
         using var query = Command("""
-            SELECT p.message_id, p.caption, i.sha256, i.pdq_hash, i.pdq_quality, v.duration, v.frames
+            SELECT p.message_id AS post_message_id, p.caption, m.message_id AS member_message_id,
+                   i.sha256, i.pdq_hash, i.pdq_quality, v.duration, v.frames
             FROM posts p
             JOIN post_items m ON m.chat_id=p.chat_id AND m.post_id=p.message_id
             JOIN images i ON i.chat_id=m.chat_id AND i.message_id=m.message_id
@@ -146,22 +154,44 @@ internal sealed partial class Store
         bool more = rows.Read();
         while (more)
         {
-            int id = rows.GetInt32(0);
-            string caption = rows.GetString(1);
+            int id = rows.GetInt32("post_message_id");
+            string caption = rows.GetString("caption");
             var media = new List<PostMedia>(context.Media.Length);
             do
             {
                 media.Add(ReadMedia(rows));
                 more = rows.Read();
-            } while (more && rows.GetInt32(0) == id);
+            } while (more && rows.GetInt32("post_message_id") == id);
 
             var earlier = new PostContext(media.ToArray(), caption);
-            if (PostMatcher.Similarity(context, earlier, settings.Matching, settings.Video) is not double score)
+            var comparison = PostMatcher.Compare(context, earlier, settings.Matching, settings.Video);
+            if (comparison == null)
                 continue;
             if (first != null) return first with { IsRepeat = true };
-            first = new PostMatch(id, score, false);
+            first = new PostMatch(id, comparison.Score, false, DescribeMatch(context, earlier, comparison, settings));
         }
         return first;
+    }
+
+    private static string DescribeMatch(PostContext current, PostContext earlier, PostComparison comparison, Settings settings)
+    {
+        string caption = settings.Matching.TextSimilarityThreshold == 0 ? "disabled"
+            : current.Caption.Length == 0 ? "both-empty"
+            : current.Caption == earlier.Caption ? "identical-normalized-text"
+            : FormattableString.Invariant($"{comparison.CaptionScore:0.##}% (three-word phrases, min {settings.Matching.TextSimilarityThreshold:0.##}%)");
+
+        string DescribePair(MediaPair pair)
+        {
+            bool video = pair.Current.Video != null;
+            string type = video ? "video" : "image";
+            string ids = $"{pair.Current.MessageId}->{pair.Earlier.MessageId}";
+            if (pair.Current.Hash.Sha256.AsSpan().SequenceEqual(pair.Earlier.Hash.Sha256))
+                return $"{type} {ids} identical SHA-256 100%";
+            string method = video ? "sampled frame PDQ" : "PDQ";
+            double threshold = video ? settings.Video.SimilarityThreshold : settings.Matching.SimilarityThreshold;
+            return FormattableString.Invariant($"{type} {ids} {method} {pair.Score:0.##}% (min {threshold:0.##}%)");
+        }
+        return $"whole-post caption={caption} pairs=[{string.Join(", ", comparison.Pairs.Select(DescribePair))}]";
     }
 
     public void RecordPost(IReadOnlyList<PostPart> parts, int checkpoint, Settings settings, bool allowReply)
@@ -171,7 +201,7 @@ internal sealed partial class Store
         var (root, previousCaption, previousCount, previousRandom, sent) = first.AlbumId == null
             ? (first, "", 0, (long?)null, false) : ReadPost(first, media);
         foreach (var part in parts)
-            if (part.File is { } file) media.Add(new(file.Hash, file.Video?.Fingerprint));
+            if (part.File is { } file) media.Add(new(file.Hash, file.Video?.Fingerprint, part.Message.MessageId));
         int videos = media.Count(m => m.Video != null), images = media.Count - videos;
         bool complete = media.Count == previousCount + parts.Count && (root.AlbumId == null || media.Count > 1);
         string caption = string.Join(' ', parts.Select(p => p.Caption).Prepend(previousCaption).Where(s => s.Length > 0));
@@ -214,8 +244,9 @@ internal sealed partial class Store
             Log.Information("Post saved chat={ChatId} message={MessageId} images={Images} videos={Videos} match=False complete={Complete}",
                 root.ChatId, root.MessageId, images, videos, complete);
         else
-            Log.Information("Post saved chat={ChatId} message={MessageId} images={Images} videos={Videos} match=True similarity={Similarity:0.##}% firstSeen={FirstSeen:l} queued={Queued}",
+            Log.Information("Post saved chat={ChatId} message={MessageId} images={Images} videos={Videos} match=True similarity={Similarity:0.##}% firstSeen={FirstSeen:l} queued={Queued} previousMessage={PreviousMessageId} current={Current:l} reason={Reason:l}",
                 root.ChatId, root.MessageId, images, videos, match.Score,
-                TelegramClient.FirstSeenReference(root.ChatId, match.FirstSeenId), randomId.HasValue);
+                TelegramClient.FirstSeenReference(root.ChatId, match.FirstSeenId), randomId.HasValue,
+                match.FirstSeenId, TelegramClient.FirstSeenReference(root.ChatId, root.MessageId), match.Reason);
     }
 }

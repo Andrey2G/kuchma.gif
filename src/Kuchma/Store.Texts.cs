@@ -1,9 +1,10 @@
+using System.Data;
 using Microsoft.Data.Sqlite;
 using Serilog;
 
 namespace Kuchma;
 
-internal sealed record PostMatch(int FirstSeenId, double Score, bool IsRepeat);
+internal sealed record PostMatch(int FirstSeenId, double Score, bool IsRepeat, string Reason);
 internal sealed record PostText(string Body, int WordCount, bool Forwarded, long? SourceChatId,
     int? SourceMessageId, PostMatch? Match);
 
@@ -29,13 +30,17 @@ internal sealed partial class Store
         long? firstAlbum = null;
         while (rows.Read())
         {
-            long? album = rows.IsDBNull(1) ? null : rows.GetInt64(1);
+            long? album = rows.IsDBNull("album_id") ? null : rows.GetInt64("album_id");
             if (album != null && album == firstAlbum) continue;
-            double score = text.Similarity(rows.GetString(2));
+            string earlier = rows.GetString("normalized_text");
+            double score = text.Similarity(earlier, out int shared, out int previousPhrases);
             if (score < threshold) continue;
             // Keep the score of the actual post linked in the reply.
             if (first != null) return first with { IsRepeat = true };
-            first = new PostMatch(rows.GetInt32(0), score, false);
+            string reason = text.Body == earlier
+                ? $"identical-normalized-text words={text.WordCount}"
+                : FormattableString.Invariant($"three-word-phrases shared={shared} currentPhrases={text.WordCount - 2} previousPhrases={previousPhrases} threshold={threshold:0.##}%");
+            first = new PostMatch(rows.GetInt32("message_id"), score, false, reason);
             firstAlbum = album;
         }
         return first;
@@ -59,8 +64,9 @@ internal sealed partial class Store
         insert.Transaction = transaction;
         insert.ExecuteNonQuery();
         if (match != null)
-            Log.Information("Text chat={ChatId} message={MessageId} match=True similarity={Similarity:0.##}% firstSeen={FirstSeen:l} queued={Queued}",
-                post.ChatId, post.MessageId, match.Score, TelegramClient.FirstSeenReference(post.ChatId, match.FirstSeenId), randomId.HasValue);
+            Log.Information("Text chat={ChatId} message={MessageId} match=True similarity={Similarity:0.##}% firstSeen={FirstSeen:l} queued={Queued} previousMessage={PreviousMessageId} current={Current:l} reason={Reason:l}",
+                post.ChatId, post.MessageId, match.Score, TelegramClient.FirstSeenReference(post.ChatId, match.FirstSeenId),
+                randomId.HasValue, match.FirstSeenId, TelegramClient.FirstSeenReference(post.ChatId, post.MessageId), match.Reason);
         else
             Log.Debug("New text chat={ChatId} message={MessageId} words={Words}", post.ChatId, post.MessageId, text.WordCount);
     }

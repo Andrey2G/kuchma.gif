@@ -1,4 +1,6 @@
+using System.Data;
 using Microsoft.Data.Sqlite;
+using Serilog;
 
 namespace Kuchma;
 
@@ -52,25 +54,27 @@ internal sealed partial class Store
     public void RecheckPendingPosts(long chatId, Settings settings)
     {
         using var query = Command("""
-            WITH queued(origin,message_id,random_id,earlier) AS (
-                SELECT 'posts',message_id,random_id,first_seen_id FROM posts WHERE chat_id=$chat AND reply_status='pending'
+            WITH queued(origin,message_id,random_id,earlier,score) AS (
+                SELECT 'posts',message_id,random_id,first_seen_id,similarity FROM posts WHERE chat_id=$chat AND reply_status='pending'
                 UNION ALL
-                SELECT 'images',message_id,random_id,NULL FROM images WHERE chat_id=$chat AND reply_status='pending'
+                SELECT 'images',message_id,random_id,NULL,similarity FROM images WHERE chat_id=$chat AND reply_status='pending'
                 UNION ALL
-                SELECT 'texts',message_id,random_id,first_seen_id FROM texts WHERE chat_id=$chat AND reply_status='pending'
+                SELECT 'texts',message_id,random_id,first_seen_id,similarity FROM texts WHERE chat_id=$chat AND reply_status='pending'
                 UNION ALL
-                SELECT 'links',message_id,random_id,first_seen_id FROM links WHERE chat_id=$chat AND reply_status='pending'
+                SELECT 'links',message_id,random_id,first_seen_id,100.0 FROM links WHERE chat_id=$chat AND reply_status='pending'
             )
-            SELECT q.origin,q.message_id,q.random_id,m.post_id
+            SELECT q.origin,q.message_id,q.random_id,m.post_id,q.earlier,q.score
             FROM queued q LEFT JOIN post_items m ON m.chat_id=$chat AND m.message_id=q.message_id
             WHERE m.post_id IS NOT NULL OR EXISTS
                 (SELECT 1 FROM post_items e WHERE e.chat_id=$chat AND e.message_id=q.earlier)
             """, ("$chat", chatId));
-        var pending = new List<(string Origin, int Message, long Random, int? Root)>();
+        var pending = new List<(string Origin, int Message, long Random, int? Root, int? Earlier, double? Score)>();
         using (var rows = query.ExecuteReader())
             while (rows.Read())
-                pending.Add((rows.GetString(0), rows.GetInt32(1), rows.GetInt64(2),
-                    rows.IsDBNull(3) ? null : rows.GetInt32(3)));
+                pending.Add((rows.GetString("origin"), rows.GetInt32("message_id"), rows.GetInt64("random_id"),
+                    rows.IsDBNull("post_id") ? null : rows.GetInt32("post_id"),
+                    rows.IsDBNull("earlier") ? null : rows.GetInt32("earlier"),
+                    rows.IsDBNull("score") ? null : rows.GetDouble("score")));
         foreach (var item in pending)
         {
             PostMatch? match = null;
@@ -113,6 +117,16 @@ internal sealed partial class Store
             activity.Transaction = transaction;
             activity.ExecuteNonQuery();
             transaction.Commit();
+
+            // Freshly queued posts are rechecked in the same poll. Log only a change of decision.
+            int messageId = item.Root ?? item.Message;
+            if (match == null)
+                Log.Information("Post rechecked chat={ChatId} message={MessageId} match=False queued=False previouslyMatched={Earlier} reason=no-eligible-post",
+                    chatId, messageId, item.Earlier);
+            else if (item.Origin != "posts" || item.Earlier != match.FirstSeenId || item.Score != match.Score)
+                Log.Information("Post rechecked chat={ChatId} message={MessageId} match=True similarity={Similarity:0.##}% firstSeen={FirstSeen:l} queued=True previousMessage={PreviousMessageId} current={Current:l} reason={Reason:l}",
+                    chatId, messageId, match.Score, TelegramClient.FirstSeenReference(chatId, match.FirstSeenId),
+                    match.FirstSeenId, TelegramClient.FirstSeenReference(chatId, messageId), match.Reason);
         }
     }
 
@@ -120,7 +134,7 @@ internal sealed partial class Store
     {
         using var query = Command("""
             SELECT message_id, random_id, similarity, first_seen_id, is_repeat, NULL AS url,
-                video_count>0, 0, album_id IS NOT NULL
+                video_count>0 AS is_video, 0 AS is_text, album_id IS NOT NULL AS is_album
             FROM posts WHERE chat_id=$chat AND reply_status='pending' AND complete=1
             UNION ALL
             SELECT message_id, random_id, 100.0, first_seen_id, is_repeat, url, 0, 0, 0 FROM links
@@ -135,9 +149,10 @@ internal sealed partial class Store
         using var rows = query.ExecuteReader();
         var replies = new List<PendingReply>();
         while (rows.Read())
-            replies.Add(new(chatId, rows.GetInt32(0), rows.GetInt64(1), rows.GetDouble(2), rows.GetInt32(3),
-                rows.GetBoolean(4), rows.IsDBNull(5) ? null : rows.GetString(5), rows.GetBoolean(6),
-                rows.GetBoolean(7), rows.GetBoolean(8)));
+            replies.Add(new(chatId, rows.GetInt32("message_id"), rows.GetInt64("random_id"),
+                rows.GetDouble("similarity"), rows.GetInt32("first_seen_id"), rows.GetBoolean("is_repeat"),
+                rows.IsDBNull("url") ? null : rows.GetString("url"), rows.GetBoolean("is_video"),
+                rows.GetBoolean("is_text"), rows.GetBoolean("is_album")));
         return replies;
     }
 

@@ -1,3 +1,4 @@
+using System.Data;
 using Microsoft.Data.Sqlite;
 using Serilog;
 
@@ -7,8 +8,9 @@ internal sealed partial class Store
 {
     private void SaveLinks(Post post, string[] links, bool allowReply, SqliteTransaction transaction, bool media)
     {
-        foreach (string url in links)
+        for (int index = 0; index < links.Length; index++)
         {
+            string url = links[index];
             var (first, repeat) = media
                 ? (null, false) : PreviousLinkPosts(post, url, transaction);
             long? randomId = allowReply && first.HasValue ? NewReplyId(post, transaction) : null;
@@ -25,8 +27,9 @@ internal sealed partial class Store
             insert.Transaction = transaction;
             insert.ExecuteNonQuery();
             if (first.HasValue)
-                Log.Information("Link chat={ChatId} message={MessageId} match={Match} firstSeen={FirstSeen:l} queued={Queued}",
-                    post.ChatId, post.MessageId, true, TelegramClient.FirstSeenReference(post.ChatId, first.Value), randomId.HasValue);
+                Log.Information("Link chat={ChatId} message={MessageId} match={Match} firstSeen={FirstSeen:l} queued={Queued} previousMessage={PreviousMessageId} current={Current:l} reason=exact-url linkIndex={LinkIndex}",
+                    post.ChatId, post.MessageId, true, TelegramClient.FirstSeenReference(post.ChatId, first.Value),
+                    randomId.HasValue, first.Value, TelegramClient.FirstSeenReference(post.ChatId, post.MessageId), index + 1);
             else
                 Log.Debug("New link chat={ChatId} message={MessageId}", post.ChatId, post.MessageId);
         }
@@ -45,10 +48,10 @@ internal sealed partial class Store
         using var rows = query.ExecuteReader();
         if (!rows.Read()) return (null, false);
 
-        int first = rows.GetInt32(0);
-        long? firstAlbum = rows.IsDBNull(1) ? null : rows.GetInt64(1);
+        int first = rows.GetInt32("message_id");
+        long? firstAlbum = rows.IsDBNull("album_id") ? null : rows.GetInt64("album_id");
         while (rows.Read())
-            if (firstAlbum is null || rows.IsDBNull(1) || rows.GetInt64(1) != firstAlbum)
+            if (firstAlbum is null || rows.IsDBNull("album_id") || rows.GetInt64("album_id") != firstAlbum)
                 return (first, true);
         return (first, false);
     }

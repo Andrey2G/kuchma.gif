@@ -1,3 +1,4 @@
+using System.Data;
 using Microsoft.Data.Sqlite;
 
 namespace Kuchma.Tests;
@@ -40,7 +41,8 @@ public sealed class AnalysisRetryStoreTests : IDisposable
         query.Parameters.AddWithValue("$id", id);
         using var row = query.ExecuteReader();
         Assert.True(row.Read());
-        return (row.GetString(0), row.GetInt64(1), row.IsDBNull(2) ? null : row.GetString(2));
+        return (row.GetString("analysis_status"), row.GetInt64("analysis_failures"),
+            row.IsDBNull("analysis_last_error") ? null : row.GetString("analysis_last_error"));
     }
 
     [Fact]

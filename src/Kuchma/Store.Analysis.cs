@@ -1,3 +1,5 @@
+using System.Data;
+
 namespace Kuchma;
 
 internal sealed partial class Store
@@ -29,8 +31,8 @@ internal sealed partial class Store
 
             // Send identical bytes once. Completing the item updates every pending copy.
             using var select = Command("""
-                SELECT id, file_path, sha256, message_id, analysis_failures, image_id IS NOT NULL,
-                       instr(COALESCE(analysis_last_error, ''), $repetition) > 0
+                SELECT id, file_path, sha256, message_id, analysis_failures, image_id IS NOT NULL AS is_video,
+                       instr(COALESCE(analysis_last_error, ''), $repetition) > 0 AS after_repetition
                 FROM images LEFT JOIN videos ON image_id=images.id
                 WHERE chat_id=$chat AND analysis_status='pending' AND file_path IS NOT NULL
                   AND ($videos OR image_id IS NULL)
@@ -40,10 +42,11 @@ internal sealed partial class Store
             var queued = new HashSet<string>();
             while (rows.Read())
             {
-                var path = ImagePath(settings.Storage.Images, chat, rows.GetInt32(3), rows.GetString(1));
-                var sha = (byte[])rows[2];
+                var path = ImagePath(settings.Storage.Images, chat, rows.GetInt32("message_id"), rows.GetString("file_path"));
+                var sha = rows.GetFieldValue<byte[]>("sha256");
                 if (File.Exists(path) && queued.Add(Convert.ToHexString(sha)))
-                    pending.Add(new(rows.GetInt64(0), chat, path, sha, rows.GetInt64(4), rows.GetBoolean(5), rows.GetBoolean(6)));
+                    pending.Add(new(rows.GetInt64("id"), chat, path, sha, rows.GetInt64("analysis_failures"),
+                        rows.GetBoolean("is_video"), rows.GetBoolean("after_repetition")));
             }
         }
         return pending;
@@ -86,11 +89,11 @@ internal sealed partial class Store
             using (var rows = query.ExecuteReader())
                 while (rows.Read())
                 {
-                    if (rows.IsDBNull(2) || !File.Exists(ImagePath(settings.Storage.Images, chat,
-                            rows.GetInt32(1), rows.GetString(2))))
+                    if (rows.IsDBNull("file_path") || !File.Exists(ImagePath(settings.Storage.Images, chat,
+                            rows.GetInt32("message_id"), rows.GetString("file_path"))))
                         missing++;
                     else
-                        ids.Add(rows.GetInt64(0));
+                        ids.Add(rows.GetInt64("id"));
                 }
 
             foreach (var id in ids)

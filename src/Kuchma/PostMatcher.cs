@@ -1,11 +1,16 @@
 namespace Kuchma;
 
-internal sealed record PostMedia(Fingerprint Hash, VideoFingerprint? Video = null);
+internal sealed record PostMedia(Fingerprint Hash, VideoFingerprint? Video = null, int MessageId = 0);
 internal sealed record PostContext(PostMedia[] Media, string Caption);
+internal readonly record struct MediaPair(PostMedia Current, PostMedia Earlier, double Score);
+internal sealed record PostComparison(double Score, double CaptionScore, MediaPair[] Pairs);
 
 internal static class PostMatcher
 {
-    public static double? Similarity(PostContext current, PostContext earlier, MatchingSettings matching, VideoSettings video)
+    public static double? Similarity(PostContext current, PostContext earlier, MatchingSettings matching, VideoSettings video) =>
+        Compare(current, earlier, matching, video)?.Score;
+
+    public static PostComparison? Compare(PostContext current, PostContext earlier, MatchingSettings matching, VideoSettings video)
     {
         int count = current.Media.Length;
         if (count != earlier.Media.Length ||
@@ -22,10 +27,11 @@ internal static class PostMatcher
             if (caption < matching.TextSimilarityThreshold) return null;
         }
         if (count == 0)
-            return matching.TextSimilarityThreshold > 0 && TextMatcher.IsSubstantial(current.Caption) ? caption : null;
+            return matching.TextSimilarityThreshold > 0 && TextMatcher.IsSubstantial(current.Caption)
+                ? new(caption, caption, []) : null;
         if (count == 1)
             return Pair(current.Media[0], earlier.Media[0], matching, video) is double score
-                ? Math.Min(caption, score) : null;
+                ? new(Math.Min(caption, score), caption, [new(current.Media[0], earlier.Media[0], score)]) : null;
 
         // The strongest possible minimum is one of the pair scores capped by the caption score.
         var scores = new double[count, count];
@@ -34,11 +40,21 @@ internal static class PostMatcher
         for (int j = 0; j < count; j++)
         {
             if (Pair(current.Media[i], earlier.Media[j], matching, video) is not double pair) continue;
-            scores[i, j] = Math.Min(pair, caption);
-            cutoffs.Add(scores[i, j]);
+            scores[i, j] = pair;
+            cutoffs.Add(Math.Min(pair, caption));
         }
         foreach (double cutoff in cutoffs.Reverse())
-            if (CanPairAll(scores, cutoff)) return cutoff;
+        {
+            if (PairAll(scores, cutoff) is not { } owner) continue;
+            // Report the winning assignment in current message order, before capping by the caption.
+            var pairs = new MediaPair[count];
+            for (int j = 0; j < count; j++)
+            {
+                int i = owner[j];
+                pairs[i] = new(current.Media[i], earlier.Media[j], scores[i, j]);
+            }
+            return new(cutoff, caption, pairs);
+        }
         return null;
     }
 
@@ -62,7 +78,7 @@ internal static class PostMatcher
     }
 
     // Augmenting paths let a later item displace an earlier choice only if it can be reassigned.
-    private static bool CanPairAll(double[,] scores, double cutoff)
+    private static int[]? PairAll(double[,] scores, double cutoff)
     {
         int count = scores.GetLength(0);
         var owner = new int[count];
@@ -71,9 +87,9 @@ internal static class PostMatcher
         for (int i = 0; i < count; i++)
         {
             Array.Clear(visited);
-            if (!Assign(i)) return false;
+            if (!Assign(i)) return null;
         }
-        return true;
+        return owner;
 
         bool Assign(int i)
         {

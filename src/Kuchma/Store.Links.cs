@@ -5,11 +5,12 @@ namespace Kuchma;
 
 internal sealed partial class Store
 {
-    private void SaveLinks(Post post, string[] links, bool allowReply, SqliteTransaction transaction)
+    private void SaveLinks(Post post, string[] links, bool allowReply, SqliteTransaction transaction, bool media)
     {
         foreach (string url in links)
         {
-            var (first, repeat) = PreviousLinkPosts(post, url, transaction);
+            var (first, repeat) = media
+                ? (null, false) : PreviousLinkPosts(post, url, transaction);
             long? randomId = allowReply && first.HasValue ? NewReplyId(post, transaction) : null;
             if (randomId.HasValue) allowReply = false;
 
@@ -36,6 +37,7 @@ internal sealed partial class Store
         using var query = Command("""
             SELECT message_id, album_id FROM links
             WHERE chat_id=$chat AND url=$url AND message_id < $message
+              AND NOT EXISTS (SELECT 1 FROM post_items i WHERE i.chat_id=links.chat_id AND i.message_id=links.message_id)
               AND ($album IS NULL OR album_id IS NOT $album)
             ORDER BY message_id
             """, ("$chat", post.ChatId), ("$url", url), ("$message", post.MessageId), ("$album", post.AlbumId));

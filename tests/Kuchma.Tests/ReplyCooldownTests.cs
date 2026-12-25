@@ -56,7 +56,7 @@ public class ReplyCooldownTests : IDisposable
 
         using var store = new Store(options.Storage.Database);
         Assert.Equal(11, store.ReadCheckpoint(-1)?.LastId);
-        Assert.Empty(store.PendingReplies(-1, options.Matching));
+        Assert.Empty(store.PendingReplies(-1));
     }
 
     [Fact]
@@ -76,19 +76,23 @@ public class ReplyCooldownTests : IDisposable
     }
 
     [Fact]
-    public async Task OwnPhotoAndItsOriginalCaptionLinkAreIndependentAndSuppressedPhotosAreStillSaved()
+    public async Task CaptionLinksAndStandaloneLinksNeverMatchEachOtherAndHaveIndependentCooldowns()
     {
-        for (int id = 1; id <= 4; id++)
+        const string earlier = "https://news.example/earlier";
+        source.Posts[-1].Add(Link(1, earlier, source.UserId));
+        for (int id = 2; id <= 5; id++)
             source.Posts[-1].Add(new Message
             {
-                id = id, date = Start, flags = Message.Flags.out_, message = id == 1 ? Url : "",
+                id = id, date = Start, flags = Message.Flags.out_, message = id == 2 ? $"{earlier} {Url}" : "",
                 media = new MessageMediaPhoto { photo = new Photo { id = id } }
             });
-        for (int id = 5; id <= 7; id++) source.Posts[-1].Add(Link(id, sender: source.UserId));
+        for (int id = 6; id <= 9; id++) source.Posts[-1].Add(Link(id, sender: source.UserId));
         Assert.True(await Poll());
-        Assert.Equal([2, 3, 5, 6], source.Attempts.Select(a => a.Id));
-        Assert.Equal([3, 6], source.Attempts.Where(a => a.Media == options.Reply.ShameVideo).Select(a => a.Id));
-        Assert.True(File.Exists(Path.Combine(folder.FullName, "-1", "4.jpg")));
+        Assert.Equal([3, 4, 7, 8], source.Attempts.Select(a => a.Id));
+        Assert.EndsWith("#2", source.Attempts[0].Caption);
+        Assert.EndsWith("#6", source.Attempts[2].Caption);
+        Assert.Equal([4, 8], source.Attempts.Where(a => a.Media == options.Reply.ShameVideo).Select(a => a.Id));
+        Assert.True(File.Exists(Path.Combine(folder.FullName, "-1", "5.jpg")));
     }
 
     [Fact]

@@ -100,22 +100,25 @@ public sealed class VideoWorkerTests : IDisposable
     }
 
     [FfmpegFact]
-    public async Task VideoCaptionMatchesEarlierTextAndTheVideoWinsOnTheNextCopy()
+    public async Task OnlyTheSameVideoWithTheSameCaptionMatches()
     {
         const string report = "The community center will host the first public exhibition of the new railway " +
             "models on Sunday morning in the main hall.";
         source.Posts[-1].AddRange([new Message { id = 1, message = report }, Video(2, caption: report),
-            Video(3, caption: report)]);
+            Video(3, caption: "A different event"), Video(4, caption: report)]);
         await Poll();
-        Assert.Equal([("text", 1), ("video", 2)], source.Replies.Select(r => (r.Post.Kind, r.Post.FirstSeenId)));
+        var reply = Assert.Single(source.Replies).Post;
+        Assert.Equal(("video", 4, 2), (reply.Kind, reply.MessageId, reply.FirstSeenId));
+        Assert.False(reply.IsRepeat);
     }
 
     [FfmpegFact]
-    public async Task VideoWinsOverCaptionOncePerAlbumAndCooldownSurvivesRestart()
+    public async Task WholeVideoAlbumsMatchOnceAndStandaloneCooldownSurvivesRestart()
     {
         var original = Video(1, sender: source.UserId, caption: Url);
         original.flags = Message.Flags.out_;
-        source.Posts[-1].AddRange([original, Video(2, 42, caption: Url), Video(3, 42, caption: Url)]);
+        source.Posts[-1].AddRange([original, Video(2, 42, caption: Url), Video(3, 42, caption: Url),
+            Video(4, caption: Url)]);
         source.Posts[-2].Add(Video(10, caption: Url));
         await Poll();
 
@@ -123,25 +126,31 @@ public sealed class VideoWorkerTests : IDisposable
         Assert.True(first.Post.IsVideo);
         Assert.Equal("video:1", first.Post.ContentKey);
         Assert.Equal(-1, first.Post.ChatId);
-        Assert.Equal(2, first.Post.MessageId);
+        Assert.Equal(4, first.Post.MessageId);
+        Assert.False(first.Post.IsRepeat);
         Assert.Equal(100, first.Post.Score);
         Assert.EndsWith(".gif", first.Media);
         Assert.Equal(settings.Reply.ExactTemplate, first.Template);
 
-        source.Posts[-1].AddRange([Video(4, caption: Url), Video(5, caption: Url), Video(6, sender: 20),
-            new Message { id = 7, from_id = new PeerUser { user_id = 10 }, message = Url, date = DateTime.UnixEpoch.AddSeconds(7) }]);
+        source.Posts[-1].AddRange([Video(5, caption: Url), Video(6, caption: Url), Video(7, sender: 20, caption: Url),
+            new Message { id = 8, message = Url }, Video(9, 43, caption: Url), Video(10, 43, caption: Url),
+            new Message { id = 11, message = Url }]);
         await Poll();
-        Assert.Equal([2, 4, 6, 7], source.Replies.Select(r => r.Post.MessageId));
+        Assert.Equal([4, 5, 7, 9, 11], source.Replies.Select(r => r.Post.MessageId));
         Assert.Equal(settings.Reply.ShameVideo, source.Replies[1].Media);
         Assert.Equal(settings.Reply.ShameTemplate, source.Replies[1].Template);
         Assert.Equal(settings.Reply.RepeatVideo, source.Replies[2].Media);
-        Assert.True(source.Replies[3].Post.IsLink);
+        Assert.Equal(2, source.Replies[3].Post.FirstSeenId);
+        Assert.False(source.Replies[3].Post.IsRepeat);
+        Assert.EndsWith(".gif", source.Replies[3].Media);
+        Assert.True(source.Replies[4].Post.IsLink);
+        Assert.Equal(8, source.Replies[4].Post.FirstSeenId);
         Assert.Empty(folder.GetFiles("*.mp4", SearchOption.AllDirectories));
         Assert.Empty(folder.GetFiles("*.part", SearchOption.AllDirectories));
     }
 
     [FfmpegFact]
-    public async Task ReencodedVideoMatchesOriginalAndKeepsItsCooldownKeyOnExactRepost()
+    public async Task ReencodedVideoKeepsTheFirstQualifyingScoreAndCooldownKeyOnExactRepost()
     {
         source.Posts[-1].Add(Video(1));
         await Poll();
@@ -163,7 +172,7 @@ public sealed class VideoWorkerTests : IDisposable
         Assert.InRange(partial.Post.Score, settings.Video.SimilarityThreshold, 99.9999);
         Assert.Equal(settings.Reply.Template, partial.Template);
         var exact = source.Replies[1];
-        Assert.Equal(100, exact.Post.Score);
+        Assert.Equal(partial.Post.Score, exact.Post.Score);
         Assert.Equal(1, exact.Post.FirstSeenId);
         Assert.True(exact.Post.IsRepeat);
         Assert.Equal(settings.Reply.ShameTemplate, exact.Template);
@@ -190,7 +199,7 @@ public sealed class VideoWorkerTests : IDisposable
             Assert.True(File.Exists(original));
             Assert.Equal(2, Store.Verify(settings.Storage));
             var photo = new ImagePost(-1, 3, 3, null, DateTime.UtcNow, "-1/3.jpg");
-            Assert.Null(store.FindBest(photo, ImageMatcher.Compute(item.Path), 0));
+            Assert.Null(store.FindPost(photo, new PostContext([new PostMedia(ImageMatcher.Compute(item.Path))], ""), settings));
 
             store.FailAnalysis(item, "test", 0);
             Assert.Empty(store.PendingAnalysis(enabled));
@@ -238,14 +247,14 @@ public sealed class VideoWorkerTests : IDisposable
     }
 
     [FfmpegFact]
-    public async Task ProbeRejectsLongerVideoThanAdvertisedAndPreservesItsCaption()
+    public async Task ProbeRejectsLongerVideoThanAdvertisedWithoutMatchingItsCaption()
     {
         var video = Video(1, caption: Url);
         ((DocumentAttributeVideo)DocumentOf(video).attributes[0]).duration = 1;
         source.Posts[-1].AddRange([video, new Message { id = 2, message = Url }]);
         await Poll(settings with { Video = settings.Video with { MaxDurationSeconds = 2 } });
         Assert.Equal([1], source.Downloads);
-        Assert.True(Assert.Single(source.Replies).Post.IsLink);
+        Assert.Empty(source.Replies);
         Assert.DoesNotContain(folder.GetFiles("*", SearchOption.AllDirectories), f => f.DirectoryName != folder.FullName);
         Assert.Equal(0, Store.Verify(settings.Storage));
     }
@@ -262,7 +271,7 @@ public sealed class VideoWorkerTests : IDisposable
     }
 
     [Fact]
-    public async Task RejectsUnsupportedVideosBeforeDownloadingButStillChecksPublicCaptions()
+    public async Task RejectsUnsupportedVideosBeforeDownloadingWithoutMatchingTheirCaptions()
     {
         var large = Video(1, caption: Url);
         DocumentOf(large).size = 101 * 1024 * 1024;
@@ -272,22 +281,20 @@ public sealed class VideoWorkerTests : IDisposable
         restricted.flags = Message.Flags.noforwards;
         var temporary = Video(4, caption: Url);
         ((MessageMediaDocument)temporary.media).ttl_seconds = 5;
-        var gif = Video(5);
+        var gif = Video(5, caption: Url);
         DocumentOf(gif).attributes = [new DocumentAttributeAnimated()];
-        var round = Video(6);
+        var round = Video(6, caption: Url);
         ((DocumentAttributeVideo)DocumentOf(round).attributes[0]).flags |= DocumentAttributeVideo.Flags.round_message;
         var ownReply = Video(7, sender: source.UserId, caption: Url);
         ownReply.flags = Message.Flags.out_;
         ownReply.reply_to = new MessageReplyHeader { reply_to_msg_id = 2 };
         source.Posts[-1].AddRange([large, longClip, restricted, temporary, gif, round, ownReply]);
         await Poll();
-        source.Posts[-1].Add(Video(8));
+        source.Posts[-1].AddRange([Video(8, caption: Url), new Message { id = 9, message = Url }]);
         await Poll(settings with { Video = settings.Video with { Enabled = false } });
         Assert.Empty(source.Downloads);
-        var reply = Assert.Single(source.Replies);
-        Assert.True(reply.Post.IsLink);
-        Assert.Equal(2, reply.Post.MessageId);
+        Assert.Empty(source.Replies);
         using var store = new Store(settings.Storage.Database);
-        Assert.Equal(8, store.ReadCheckpoint(-1)?.LastId);
+        Assert.Equal(9, store.ReadCheckpoint(-1)?.LastId);
     }
 }

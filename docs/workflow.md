@@ -1,11 +1,54 @@
 # How Kuchma works
 
-1. **First poll.** For each new chat, Kuchma saves the latest message ID and skips existing posts.
-2. **Poll for new messages.** Every 60 seconds by default, Kuchma reads newer posts in order. It includes your own posts unless `Telegram.IncludeOwnMessages` is `false`. It skips outgoing GIF and MP4 replies to avoid loops.
-3. **Compare within the chat.** Kuchma compares text, URLs, images and enabled video uploads with earlier posts of the same type outside the same album. Messages and media captions share one text history.
-4. **Save progress.** Kuchma stores normalized text, links, fingerprints, matches and the last processed message ID in SQLite. Dry runs count toward future matches. Skipped messages also advance the checkpoint.
+1. **Start at the latest message.** The first poll saves the latest message ID in each new chat and skips existing posts.
+2. **Read newer messages.** Every 60 seconds by default, Kuchma reads messages in order. It includes your own posts unless `Telegram.IncludeOwnMessages` is `false`. It skips outgoing GIF and MP4 replies to avoid loops.
+3. **Collect each post.** Messages with the same nonzero Telegram `grouped_id` in the same chat form one album, even across history pages. Each ungrouped message forms its own post. If the newest message belongs to an album, Kuchma waits one second and checks for more items before comparing it.
+4. **Compare and save.** Kuchma checks earlier posts in this chat and saves the result and checkpoint in SQLite. Dry runs count toward future matches. Skipped messages also advance the checkpoint.
 
-**Links** must match exactly, including case, query parameters, fragments and trailing slashes. Kuchma reads the destination of linked text and stores eligible URLs without opening them.
+## Media posts
+
+Kuchma compares a single photo, a single video or an entire album against **one earlier complete post at a time**. A shared caption, a repeated URL or a partial overlap between albums cannot trigger a reply. A post is incomplete if an item is skipped or Kuchma receives only one member of a Telegram album.
+
+If another member arrives in a later poll, Kuchma extends the saved album and checks it again. A failed download pauses that chat's replies until the next successful poll. Before retrying a queued reply, Kuchma checks that both posts still qualify. It leaves any reply already sent in Telegram unchanged.
+
+```mermaid
+flowchart TD
+    A["Collect the full media post"] --> B{"Post complete?"}
+    B -->|No| X["Save as incomplete and skip the reply"]
+    B -->|Yes| C{"Another earlier complete post<br/>in this chat, oldest first?"}
+    C -->|No| N["Save as a new post"]
+    C -->|Yes| D{"Same photo count and<br/>same video count?"}
+    D -->|No| C
+    D -->|Yes| E{"Combined captions match<br/>or text matching is off?"}
+    E -->|No| C
+    E -->|Yes| F{"Can every item meet its threshold<br/>with a distinct item of its type?"}
+    F -->|No| C
+    F -->|Yes| G["Keep the first match and its score"]
+    G --> H["Check for another qualifying post<br/>to choose the reply media"]
+```
+
+**Pairing.** Each photo must match a different earlier photo and each video a different earlier video. Attachment order can change. For example, photos A and B match B and A. Two copies of A cannot both use the same copy of A in an earlier album.
+
+**Captions.** Kuchma [normalizes each Telegram caption](#text-matching) and joins them in message order. Text extracted from the pixels by Ollama has no effect. With text matching enabled, the following rules apply.
+
+| Captions after cleanup | Requirement |
+| --- | --- |
+| Both empty | Pass |
+| Only one empty | Fail |
+| Either has fewer than 12 words or fewer than 80 letters and digits combined | Exact same normalized wording |
+| Both meet the length minimums | At least `Matching.TextSimilarityThreshold` (95% by default) |
+
+**Score.** For each possible pairing, the lowest score across all pairs and the caption determines the result. Kuchma picks the pairing with the highest result. For example, two photos scoring 98% and 96%, a video scoring 92% and a caption scoring 97% all qualify at the default thresholds. The post scores **92%**. The reply points to the first message of the earliest qualifying post, even if a later copy scored higher.
+
+**Existing history.** On upgrade, Kuchma adds the `posts` and `post_items` tables to SQLite using the saved album IDs, fingerprints, video records and text. It preserves existing data and does not fetch old messages from Telegram for the upgrade. Older versions skipped short captions, so missing captions count as empty. New media replies use `posts.reply_status` and `posts.first_seen_id`. Old per-file match and reply records remain available for reference.
+
+### Photo matching
+
+Identical files score 100%. Otherwise, both PDQ fingerprints need a quality score of at least 50 and a similarity of at least 95% with the [default settings](configuration.md#matching).
+
+## Standalone links
+
+For messages without media, a URL can trigger a reply when it matches a URL from another message without media. The URLs must match exactly, including case, query parameters, fragments and trailing slashes. Kuchma reads the destination of linked text without opening it. If both text and a URL match, the text match takes priority.
 
 Kuchma ignores these Telegram links, including destinations hidden behind caption text, on `t.me`, `telegram.me` and `telegram.dog`.
 
@@ -15,25 +58,23 @@ Kuchma ignores these Telegram links, including destinations hidden behind captio
 
 Links to specific posts such as `t.me/News/42` and `t.me/c/1234567890/42`, numeric phone links and article URLs remain eligible.
 
-**Images** score 100% for identical files. Otherwise, both PDQ fingerprints need a quality score of at least 50 and a similarity of at least 95% with the [default settings](configuration.md#matching).
-
 ## Text matching
 
-A reader forwards a story from channel A. Another reader pastes a slightly edited version from channel B into the same group. Kuchma compares their wording and links the second post to the earliest qualifying message in that group. It never needs to visit the source channels.
+A reader forwards a text story from channel A. Another reader pastes a slightly edited version from channel B into the same group. Kuchma compares their wording and links the second post to the earliest qualifying text message in that group. It never needs to visit the source channels. Media captions are compared only as part of their media posts.
 
-1. Remove URLs, @mentions and short linked subscription labels. Ignore capitalization, punctuation and spacing. Keep numbers. Skip protected and expiring messages.
-2. Require at least 12 words and 80 letters or digits after cleanup. Han and kana characters count individually.
+1. Skip protected and expiring messages. Remove URLs, @mentions and short linked subscription labels. Ignore capitalization, punctuation and spacing. Keep numbers.
+2. Require at least 12 words and 80 letters or digits after cleanup for standalone text matching. Han and kana characters count individually. Short [media captions](#media-posts) use exact comparison.
 3. Compare consecutive three-word phrases. Each occurrence can match once. The score is twice the number of shared phrases divided by the total number of phrases in both messages, expressed as a percentage. If two 22-word messages share 19 of their 20 phrases, they score 95% and qualify at the default threshold.
 
 This detects copied wording and small edits. A translation or a rewrite can fall below the threshold. The score alone cannot establish who wrote a message.
 
-Pastes have no reliable source marker, so the local `texts` table includes **all qualifying messages and captions**, including ordinary conversation. It stores normalized wording, the forward flag, source group or channel and post IDs when available, and the match result. The matcher logs IDs and scores without logging message bodies. It runs locally, independently of Ollama and image OCR.
+Pastes have no reliable source marker, so SQLite stores normalized wording for **all qualifying messages**, including ordinary conversation, and captions for media posts. Telegram can supply a forward flag and source group or channel and post IDs. The matcher logs IDs and scores without logging message bodies. It runs locally, independently of Ollama and image OCR.
 
-Text history starts with the next processed post after upgrade. Set [`Matching.TextSimilarityThreshold`](configuration.md#matching) to `0` to stop storing and comparing new text. Existing rows remain in SQLite.
+Set [`Matching.TextSimilarityThreshold`](configuration.md#matching) to `0` to stop storing and comparing new text. Media posts then match on their attachments alone. Existing rows remain in SQLite.
 
 ## Video matching
 
-With [video matching enabled](QUICKSTART.md#video-matching), Kuchma processes MP4, MOV, WebM, MKV and AVI uploads. It skips protected or temporary media, animations, stickers and round video messages. Eligible links in captions still count when a clip is skipped.
+With [video matching enabled](QUICKSTART.md#video-matching), Kuchma processes MP4, MOV, WebM, MKV and AVI uploads. It skips protected or temporary media, animations, stickers and round video messages. A skipped or disabled video makes its media post ineligible for a reply, even if a caption or URL repeats.
 
 1. Check the size and duration limits. Identical files in the same chat score 100% by SHA-256 and can reuse a saved preview.
 2. For new files, `ffprobe` checks the duration and `ffmpeg` samples 10 frames by default. Kuchma compares frames in order when the shorter clip is at least 95% as long as the longer one.
@@ -53,7 +94,7 @@ If analysis fails, Kuchma retries on later polls. After the initial attempt and 
 
 ## When does Kuchma reply?
 
-Replies are off by default. With `Reply.Enabled` set to `true`, Kuchma sends at most one reply per message or album. Within a message, a matching image or video takes priority, followed by matching text and then a repeated URL. Channel replies appear as comments in the linked discussion.
+Replies are off by default. With `Reply.Enabled` set to `true`, Kuchma sends at most one reply per post, including an entire album. Channel replies appear as comments in the linked discussion. A failed send can retry on a later poll using the saved reply ID.
 
 Normal replies count earlier posts by **any sender in the same chat**. A warning or an active cooldown takes priority.
 
@@ -62,12 +103,12 @@ Normal replies count earlier posts by **any sender in the same chat**. A warning
 | First appearance in the chat | None |
 | First repost | Random GIF |
 | Later reposts outside the cooldown | `kuchma.mp4` with sound |
-| Same sender repeats the same text, image, video or URL within 60 minutes of a normal reply | `shame.mp4` with “no-no-no” once |
+| Same sender repeats the same post within 60 minutes of a normal reply | `shame.mp4` with “no-no-no” once |
 | Further copies during the 60 minutes after the warning | None. Copies still count and never extend the timer. |
 
 ## Bot protection and cooldown
 
-Cooldowns apply only to **the same sender, content and chat**. In this example, links A and B have each appeared once in the chat. Images and videos follow the same rules.
+Cooldowns apply only to **the same sender, content and chat**. In this example, links A and B have each appeared once in the chat. Text and media posts follow the same rules.
 
 ```mermaid
 sequenceDiagram

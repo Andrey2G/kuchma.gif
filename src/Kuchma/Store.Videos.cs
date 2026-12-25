@@ -4,19 +4,18 @@ using Microsoft.Data.Sqlite;
 
 namespace Kuchma;
 
-internal sealed record VideoDetails(VideoFingerprint Fingerprint, byte[] PreviewSha256, string? OriginalPath,
-    int? FirstSeenId, bool IsRepeat);
+internal sealed record VideoDetails(VideoFingerprint Fingerprint, byte[] PreviewSha256, string? OriginalPath);
 
 internal sealed partial class Store
 {
     private void SaveVideo(long id, VideoDetails video, SqliteTransaction transaction)
     {
         using var insert = Command("""
-            INSERT INTO videos(image_id, duration, frames, preview_sha256, original_path, first_seen_id, is_repeat)
-            VALUES ($id, $duration, $frames, $preview, $path, $first, $repeat)
+            INSERT INTO videos(image_id, duration, frames, preview_sha256, original_path, is_repeat)
+            VALUES ($id, $duration, $frames, $preview, $path, 0)
             """, ("$id", id), ("$duration", video.Fingerprint.DurationSeconds),
             ("$frames", JsonSerializer.Serialize(video.Fingerprint.Frames)), ("$preview", video.PreviewSha256),
-            ("$path", video.OriginalPath), ("$first", video.FirstSeenId), ("$repeat", video.IsRepeat));
+            ("$path", video.OriginalPath));
         insert.Transaction = transaction;
         insert.ExecuteNonQuery();
     }
@@ -39,43 +38,5 @@ internal sealed partial class Store
         using var output = File.Create(destination);
         preview.CopyTo(output);
         return new(row.GetDouble(2), JsonSerializer.Deserialize<VideoFrame[]>(row.GetString(3))!);
-    }
-
-    public (Match? Best, int? FirstSeenId, bool IsRepeat) FindVideo(
-        ImagePost post, byte[] sha, VideoFingerprint video, double threshold, int minimumQuality)
-    {
-        using var query = Command("""
-            SELECT id, message_id, album_id, sha256=$sha, frames
-            FROM images JOIN videos ON image_id=images.id
-            WHERE chat_id=$chat AND message_id < $message AND ($album IS NULL OR album_id IS NOT $album)
-                AND (sha256=$sha OR duration BETWEEN $duration * 0.95 AND $duration / 0.95)
-            ORDER BY message_id
-            """, ("$chat", post.ChatId), ("$message", post.MessageId), ("$album", post.AlbumId),
-            ("$sha", sha), ("$duration", video.DurationSeconds));
-        using var rows = query.ExecuteReader();
-        Match? best = null;
-        int? first = null;
-        long? firstAlbum = null;
-        bool repeat = false;
-        while (rows.Read())
-        {
-            bool exact = rows.GetBoolean(3);
-            double? distance = exact ? 0 : VideoMatcher.Distance(video.Frames,
-                JsonSerializer.Deserialize<VideoFrame[]>(rows.GetString(4))!, minimumQuality);
-            if (distance is null || ImageMatcher.Similarity(distance.Value) < threshold) continue;
-            int message = rows.GetInt32(1);
-            long? album = rows.IsDBNull(2) ? null : rows.GetInt64(2);
-            if (first == null)
-            {
-                first = message;
-                firstAlbum = album;
-            }
-            else if (album == null || album != firstAlbum) repeat = true;
-
-            if (best == null || distance < best.Distance || (exact && !best.Exact))
-                best = new(rows.GetInt64(0), message, distance.Value, exact);
-            if (repeat && best.Exact) break;
-        }
-        return (best, first, repeat);
     }
 }

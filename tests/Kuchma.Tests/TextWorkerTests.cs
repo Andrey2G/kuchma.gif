@@ -66,7 +66,7 @@ public sealed class TextWorkerTests : IDisposable
         Assert.False(await Poll());
         using (var store = new Store(settings.Storage.Database))
         {
-            var pending = store.PendingReplies(-1, settings.Matching);
+            var pending = store.PendingReplies(-1);
             Assert.Equal([11, 12], pending.Select(p => p.MessageId));
             Assert.All(pending, p =>
             {
@@ -76,7 +76,7 @@ public sealed class TextWorkerTests : IDisposable
             });
             Assert.False(pending[0].IsRepeat);
             Assert.True(pending[1].IsRepeat);
-            Assert.Empty(store.PendingReplies(-2, settings.Matching));
+            Assert.Empty(store.PendingReplies(-2));
         }
         Assert.Equal(2L, Scalar("SELECT count(*) FROM texts WHERE chat_id=-1 AND forwarded=1 AND source_message_id=789"));
         Assert.Equal(-1000000000202L, Scalar("SELECT source_chat_id FROM texts WHERE message_id=11"));
@@ -98,29 +98,27 @@ public sealed class TextWorkerTests : IDisposable
     }
 
     [Fact]
-    public async Task CaptionMatchesPastedTextAndPreservesMediaPriorityAndAlbumBoundaries()
+    public async Task CaptionsRequireMatchingMediaAndNeverTriggerAnIndependentReply()
     {
         const string link = "https://t.me/News/42";
-        source.Posts[-1].Add(Post(1, link));
-        var original = Post(2, Story);
-        var sameAlbum = Post(3, Story);
-        original.grouped_id = sameAlbum.grouped_id = 77;
-        var caption = Post(4, Story + " " + link, 100);
-        caption.media = new MessageMediaPhoto { photo = new Photo { id = 4 } };
-        var linkOnly = Post(5, link);
-        caption.grouped_id = linkOnly.grouped_id = 88;
-        var duplicate = Post(6, Story + " " + link);
-        duplicate.media = new MessageMediaPhoto { photo = new Photo { id = 6 } };
-        source.Posts[-1].AddRange([original, sameAlbum, caption, linkOnly, duplicate]);
+        Message Photo(int id, string text)
+        {
+            var photo = Post(id, text, 100);
+            photo.media = new MessageMediaPhoto { photo = new Photo { id = id } };
+            return photo;
+        }
+        source.Posts[-1].AddRange([Post(1, link), Post(2, Story), Photo(3, Story + " " + link),
+            Photo(4, "unrelated caption " + link), Photo(5, Edited + " " + link),
+            Photo(6, ""), Photo(7, "UNRELATED CAPTION!")]);
         source.FailReply = true;
         Assert.False(await Poll());
         using var store = new Store(settings.Storage.Database);
-        var replies = store.PendingReplies(-1, settings.Matching);
-        Assert.Equal([(4, "text", 2), (6, "image", 4)], replies.Select(r => (r.MessageId, r.Kind, r.FirstSeenId)));
+        var replies = store.PendingReplies(-1);
+        Assert.Equal([(5, "image", 3, 95.0), (7, "image", 4, 100.0)],
+            replies.Select(r => (r.MessageId, r.Kind, r.FirstSeenId, r.Score)));
         Assert.All(replies, r => Assert.False(r.IsRepeat));
-        Assert.Equal(100, replies[0].Score);
-        Assert.Equal(2L, Scalar("SELECT first_seen_id FROM texts WHERE message_id=6"));
-        Assert.Equal(1L, Scalar("SELECT first_seen_id FROM links WHERE message_id=4"));
+        Assert.Equal(0L, Scalar("SELECT count(*) FROM texts WHERE reply_status='pending'"));
+        Assert.Equal(0L, Scalar("SELECT count(*) FROM links WHERE reply_status='pending'"));
     }
 
     [Fact]

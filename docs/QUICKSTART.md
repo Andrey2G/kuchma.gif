@@ -36,9 +36,9 @@ In `appsettings.json`, replace the sample `Telegram.Chats` array with the **Chat
 | `Telegram.DeviceModel` | `kuchma.gif` | Device label in Telegram → Settings → Devices. |
 | `Telegram.IncludeOwnMessages` | `true` | Match your own posts. Set to `false` to skip messages from the signed-in account. |
 | `Telegram.PollingIntervalSeconds` | `60` | Use `120` to check every two minutes. |
-| `Matching.SimilarityThreshold` | `95` | Minimum image similarity in percent. Links always require an exact match. |
+| `Matching.SimilarityThreshold` | `95` | Minimum similarity for each photo pair in a [media post](workflow.md#media-posts). |
 | `Matching.MinimumQuality` | `50` | Minimum fingerprint quality for images and video frames. |
-| `Matching.TextSimilarityThreshold` | `95` | Minimum score for [repeated wording](workflow.md#text-matching) in messages and captions. Set `0` to disable new text storage and matching. |
+| `Matching.TextSimilarityThreshold` | `95` | Minimum score for [repeated wording](workflow.md#text-matching) in messages and long captions. Short captions must match exactly after cleanup. Set `0` to ignore captions and disable new text storage and matching. |
 | `Reply.CooldownMinutes` | `60` | Minutes for the warning and cooldown windows. Set to `0` to disable both. |
 | `Storage.RetentionDays` | `30` | Days to keep images, video previews and any saved originals. Set `0` to keep them indefinitely. |
 
@@ -69,6 +69,24 @@ To test text matching at the default threshold, post this sentence in the same t
 
 Run `--once` again. The second post should log `Text`, `match=True`, `similarity=95%` and `queued=False`. The `firstSeen` field points to the first post.
 
+### Test an album
+
+Keep replies off and use the default matching settings. Pick two visibly different photos, A and B, that are new to this chat. Send these four posts in order. Use Telegram's album option for each pair and enter one caption per post.
+
+| Post | Photos | Caption | Expected result |
+| --- | --- | --- | --- |
+| 1 | A alone | Morning walk | New post |
+| 2 | A and B | Morning walk | New post because the photo count changed |
+| 3 | B and A | Morning walk | Matches post 2, even with the photos reversed |
+| 4 | B and A | Evening walk | New post because the short caption changed |
+
+```bash
+dotnet run --project src/Kuchma -- --once
+grep -F 'Post saved' logs/kuchma.log | tail -n 4
+```
+
+Look for one result per post. Only post 3 should show `match=True`. Its `firstSeen` points to the first message of post 2 and `queued=False` confirms the dry run. [See the matching rules](workflow.md#media-posts).
+
 ## 5. Enable optional features
 
 ### Video matching
@@ -83,7 +101,7 @@ command -v ffprobe
 
 Set `Video.Enabled` to `true` in `appsettings.json`. Keep `Video.FfmpegPath` and `Video.FfprobePath` as `ffmpeg` and `ffprobe` if both are on the worker’s `PATH`. Otherwise use the full paths printed above. For an older configuration, copy the `Video` section from [the example](../appsettings.example.json) first.
 
-Run `--check` again. With replies still off, upload the same short MP4 twice as separate posts in one chat and run `--once`. Look for `Video saved` with `match=True` on the second post and `videos=2` in the summary.
+Run `--check` again. With replies still off, upload the same short MP4 twice as separate posts in one chat, leave both captions empty and run `--once`. Look for `Post saved` with `match=True` on the second post and `videos=2` in the summary.
 
 By default, Kuchma accepts clips up to 100 MB and five minutes, samples 10 frames and keeps a JPEG preview. [Video settings](configuration.md#video) control the limits, similarity threshold and whether to keep original files.
 
@@ -91,7 +109,7 @@ By default, Kuchma accepts clips up to 100 MB and five minutes, samples 10 frame
 
 1. Check the GIFs in `assets/` or set `Reply.Animations` to your own folder. Kuchma picks a random GIF for the first repost.
 2. Check `Reply.RepeatVideo` (`assets/repeat/kuchma.mp4` with audio) and `Reply.ShameVideo` (`assets/repeat/shame.mp4`, which can be silent). The [cooldown timeline](workflow.md#bot-protection-and-cooldown) shows when each plays.
-3. Customize [the captions](configuration.md#reply) if needed. `Reply.Template` is for partial text, image and video matches. `Reply.ExactTemplate` covers 100% matches and repeated URLs. `Reply.ShameTemplate` is the warning.
+3. Customize [the reply captions](configuration.md#reply) if needed. `Reply.Template` is for partial text and media post matches. `Reply.ExactTemplate` covers 100% matches and repeated standalone URLs. `Reply.ShameTemplate` is the warning.
 4. **Set `Reply.Enabled` to `true`** when ready to post from your account. This applies to both `--once` and `--run`.
 
 For a live GIF test, send a **fresh URL** twice after starting the worker. Look for `Reply sent` in the log. The dry-run URL already has two recorded posts, so another copy normally gets the video.
@@ -142,7 +160,7 @@ In another terminal, follow the active file across rotations. Use your `Logging.
 tail -F logs/kuchma.log
 ```
 
-Set `Logging.Level` to `Debug` for checkpoints and PDQ distances. See [logging settings](configuration.md#logging) for rotation and console output.
+Look for `Post saved` to see the media counts and match decision for each post. Set `Logging.Level` to `Debug` for checkpoints. See [logging settings](configuration.md#logging) for rotation and console output.
 
 ## Linux service
 

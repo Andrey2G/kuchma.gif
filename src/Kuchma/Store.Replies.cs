@@ -3,10 +3,10 @@ using Microsoft.Data.Sqlite;
 namespace Kuchma;
 
 internal sealed record PendingReply(long ChatId, int MessageId, long RandomId, double Score, int FirstSeenId,
-    bool IsRepeat, string? Url = null, bool IsVideo = false, bool IsText = false)
+    bool IsRepeat, string? Url = null, bool IsVideo = false, bool IsText = false, bool IsAlbum = false)
 {
     public bool IsLink => Url != null;
-    public string Kind => IsLink ? "link" : IsText ? "text" : IsVideo ? "video" : "image";
+    public string Kind => IsAlbum ? "album" : IsLink ? "link" : IsText ? "text" : IsVideo ? "video" : "image";
     public string ContentKey => IsLink ? $"link:{Url}" : $"{Kind}:{FirstSeenId}";
 }
 
@@ -17,6 +17,9 @@ internal sealed partial class Store
     private long? NewReplyId(Post post, SqliteTransaction transaction)
     {
         using var query = Command("""
+            SELECT 1 FROM posts WHERE chat_id=$chat AND random_id IS NOT NULL
+                AND (message_id=$message OR album_id=$album)
+            UNION ALL
             SELECT 1 FROM images WHERE chat_id=$chat AND random_id IS NOT NULL
                 AND (message_id=$message OR album_id=$album)
             UNION ALL
@@ -44,68 +47,98 @@ internal sealed partial class Store
         return Random.Shared.NextInt64(1, long.MaxValue);
     }
 
-    public IReadOnlyList<PendingReply> PendingReplies(long chatId, MatchingSettings matching)
+    // An earlier album may have grown since a failed send. Recheck pending media
+    // against complete posts, including replies queued by the old per-file matcher.
+    public void RecheckPendingPosts(long chatId, Settings settings)
     {
         using var query = Command("""
-            SELECT id, message_id, random_id, similarity, first_seen_id, is_repeat, NULL
-            FROM images LEFT JOIN videos ON videos.image_id=images.id
-            WHERE chat_id=$chat AND reply_status='pending'
+            WITH queued(origin,message_id,random_id,earlier) AS (
+                SELECT 'posts',message_id,random_id,first_seen_id FROM posts WHERE chat_id=$chat AND reply_status='pending'
+                UNION ALL
+                SELECT 'images',message_id,random_id,NULL FROM images WHERE chat_id=$chat AND reply_status='pending'
+                UNION ALL
+                SELECT 'texts',message_id,random_id,first_seen_id FROM texts WHERE chat_id=$chat AND reply_status='pending'
+                UNION ALL
+                SELECT 'links',message_id,random_id,first_seen_id FROM links WHERE chat_id=$chat AND reply_status='pending'
+            )
+            SELECT q.origin,q.message_id,q.random_id,m.post_id
+            FROM queued q LEFT JOIN post_items m ON m.chat_id=$chat AND m.message_id=q.message_id
+            WHERE m.post_id IS NOT NULL OR EXISTS
+                (SELECT 1 FROM post_items e WHERE e.chat_id=$chat AND e.message_id=q.earlier)
+            """, ("$chat", chatId));
+        var pending = new List<(string Origin, int Message, long Random, int? Root)>();
+        using (var rows = query.ExecuteReader())
+            while (rows.Read())
+                pending.Add((rows.GetString(0), rows.GetInt32(1), rows.GetInt64(2),
+                    rows.IsDBNull(3) ? null : rows.GetInt32(3)));
+        foreach (var item in pending)
+        {
+            PostMatch? match = null;
+            if (item.Root is int rootId)
+            {
+                var media = new List<PostMedia>();
+                var (root, caption, members, _, sent) = ReadPost(new Post(chatId, rootId, null, default), media);
+                if (!sent && media.Count == members && (root.AlbumId == null || members > 1) &&
+                    (settings.Video.Enabled || media.All(m => m.Video == null)))
+                    match = FindPost(root, new(media.ToArray(), caption), settings);
+            }
+
+            using var transaction = connection.BeginTransaction();
+            if (item.Origin != "posts")
+            {
+                // Origin comes only from the literals above. Keep the old row as history.
+                using var retire = Command($"""
+                    UPDATE {item.Origin} SET reply_status='skipped'
+                    WHERE chat_id=$chat AND message_id=$message AND random_id=$random
+                    """, ("$chat", chatId), ("$message", item.Message), ("$random", item.Random));
+                retire.Transaction = transaction;
+                retire.ExecuteNonQuery();
+            }
+            if (item.Root != null)
+            {
+                using var update = Command("""
+                    UPDATE posts SET first_seen_id=$first, similarity=$score, is_repeat=$repeat,
+                        reply_status=$status,random_id=$random
+                    WHERE chat_id=$chat AND message_id=$root AND reply_status<>'sent'
+                    """, ("$first", match?.FirstSeenId), ("$score", match?.Score), ("$repeat", match?.IsRepeat ?? false),
+                    ("$status", match == null ? "skipped" : "pending"), ("$random", item.Random),
+                    ("$chat", chatId), ("$root", item.Root));
+                update.Transaction = transaction;
+                update.ExecuteNonQuery();
+            }
+            using var activity = Command(match == null
+                ? "DELETE FROM reply_activity WHERE chat_id=$chat AND message_id=$message AND content_key IS NULL"
+                : "UPDATE reply_activity SET message_id=$root WHERE chat_id=$chat AND message_id=$message AND content_key IS NULL",
+                ("$root", item.Root), ("$chat", chatId), ("$message", item.Message));
+            activity.Transaction = transaction;
+            activity.ExecuteNonQuery();
+            transaction.Commit();
+        }
+    }
+
+    public IReadOnlyList<PendingReply> PendingReplies(long chatId)
+    {
+        using var query = Command("""
+            SELECT message_id, random_id, similarity, first_seen_id, is_repeat, NULL AS url,
+                video_count>0, 0, album_id IS NOT NULL
+            FROM posts WHERE chat_id=$chat AND reply_status='pending' AND complete=1
             UNION ALL
-            SELECT NULL, message_id, random_id, 100.0, first_seen_id, is_repeat, url FROM links
+            SELECT message_id, random_id, 100.0, first_seen_id, is_repeat, url, 0, 0, 0 FROM links
             WHERE chat_id=$chat AND reply_status='pending'
+              AND NOT EXISTS (SELECT 1 FROM post_items i WHERE i.chat_id=$chat AND i.message_id=links.message_id)
             UNION ALL
-            SELECT NULL, message_id, random_id, similarity, first_seen_id, is_repeat, NULL FROM texts
+            SELECT message_id, random_id, similarity, first_seen_id, is_repeat, NULL, 0, 1, 0 FROM texts
             WHERE chat_id=$chat AND reply_status='pending'
+              AND NOT EXISTS (SELECT 1 FROM post_items i WHERE i.chat_id=$chat AND i.message_id=texts.message_id)
             ORDER BY message_id
             """, ("$chat", chatId));
         using var rows = query.ExecuteReader();
         var replies = new List<PendingReply>();
         while (rows.Read())
-        {
-            bool isMedia = !rows.IsDBNull(0);
-            string? url = rows.IsDBNull(6) ? null : rows.GetString(6);
-            bool isVideo = isMedia && !rows.IsDBNull(4);
-            var (first, repeat) = isMedia && !isVideo
-                ? PreviousPosts(rows.GetInt64(0), matching)
-                : (rows.GetInt32(4), rows.GetBoolean(5));
-            replies.Add(new(chatId, rows.GetInt32(1), rows.GetInt64(2), rows.GetDouble(3), first, repeat,
-                url, isVideo, IsText: !isMedia && url == null));
-        }
+            replies.Add(new(chatId, rows.GetInt32(0), rows.GetInt64(1), rows.GetDouble(2), rows.GetInt32(3),
+                rows.GetBoolean(4), rows.IsDBNull(5) ? null : rows.GetString(5), rows.GetBoolean(6),
+                rows.GetBoolean(7), rows.GetBoolean(8)));
         return replies;
-    }
-
-    // The best match can be a later, byte-identical copy. Look back only for queued replies.
-    private (int FirstSeenId, bool IsRepeat) PreviousPosts(long imageId, MatchingSettings matching)
-    {
-        using var query = Command("""
-            SELECT earlier.message_id, earlier.id = post.matched_image_id OR earlier.sha256 = post.sha256,
-                   earlier.pdq_hash, post.pdq_hash, earlier.album_id
-            FROM images post JOIN images earlier ON earlier.chat_id = post.chat_id
-            WHERE post.id = $id AND earlier.message_id < post.message_id
-              AND NOT EXISTS (SELECT 1 FROM videos WHERE image_id=earlier.id)
-              AND (post.album_id IS NULL OR earlier.album_id IS NOT post.album_id)
-              AND (earlier.id = post.matched_image_id OR earlier.sha256 = post.sha256
-                   OR (earlier.pdq_quality >= $quality AND post.pdq_quality >= $quality))
-            ORDER BY earlier.message_id
-            """, ("$id", imageId), ("$quality", matching.MinimumQuality));
-        using var rows = query.ExecuteReader();
-        int? first = null;
-        long? firstAlbum = null;
-        while (rows.Read())
-        {
-            long? album = rows.IsDBNull(4) ? null : rows.GetInt64(4);
-            if (album != null && album == firstAlbum) continue;
-            if (!rows.GetBoolean(1))
-            {
-                int distance = ImageMatcher.Distance((byte[])rows[2], (byte[])rows[3]);
-                if (ImageMatcher.Similarity(distance) < matching.SimilarityThreshold) continue;
-            }
-            // A second distinct post is enough to select the repeat video.
-            if (first.HasValue) return (first.Value, true);
-            first = rows.GetInt32(0);
-            firstAlbum = album;
-        }
-        return (first ?? throw new InvalidDataException("Pending reply has no earlier match."), false);
     }
 
     // Decide just before sending so earlier replies in the same poll count. Use Telegram's
@@ -136,7 +169,7 @@ internal sealed partial class Store
     {
         // Zero means Telegram accepted the send without an ID. Null means no reply was sent.
         using var transaction = connection.BeginTransaction();
-        string table = reply.IsLink ? "links" : reply.IsText ? "texts" : "images";
+        string table = reply.IsLink ? "links" : reply.IsText ? "texts" : "posts";
         using var update = Command($"""
             UPDATE {table} SET reply_status=$status, sent_message_id=$sent
             WHERE chat_id=$chat AND message_id=$message AND random_id=$random

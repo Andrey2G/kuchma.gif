@@ -24,11 +24,15 @@ dotnet run --project src/Kuchma -- --check
 
 ## Matching
 
+[Media posts](workflow.md#media-posts) must have the same number of photos and the same number of videos. Each attachment must meet its own threshold with a distinct earlier attachment of the same type. Kuchma also checks the combined caption when text matching is enabled.
+
 | Setting | Default | What it controls |
 | --- | --- | --- |
-| `SimilarityThreshold` | `95` | Minimum image similarity in percent, above `0` and up to `100`. A score equal to the threshold qualifies. URLs always require an exact match. |
+| `SimilarityThreshold` | `95` | Minimum similarity for each photo pair, above `0` and up to `100` percent. A score equal to the threshold qualifies. |
 | `MinimumQuality` | `50` | Minimum PDQ fingerprint quality for both images or both frames in a pair, from `0` to `100`. Identical files match even below this limit. |
-| `TextSimilarityThreshold` | `95` | Minimum [text similarity](workflow.md#text-matching) in percent for messages and captions, up to `100`. Set `0` to disable new text storage and matching. |
+| `TextSimilarityThreshold` | `95` | Minimum [text similarity](workflow.md#text-matching) in percent for standalone messages and long captions, up to `100`. Short captions must match exactly after cleanup. Set `0` to ignore captions and disable new text storage and matching. |
+
+Standalone [URL matches](workflow.md#standalone-links) always require an exact match. A repeated URL in a caption cannot trigger a reply on its own.
 
 ## Video
 
@@ -36,7 +40,7 @@ dotnet run --project src/Kuchma -- --check
 
 | Setting | Default | What it controls |
 | --- | --- | --- |
-| `Enabled` | `false` | Check new videos for repeats within each chat. Existing configurations can omit this section. |
+| `Enabled` | `false` | Include videos in matching. When disabled, a post containing a video cannot qualify, even if its photos or caption match. |
 | `FfmpegPath` | `ffmpeg` | Frame extraction executable on `PATH` or a path such as `/usr/bin/ffmpeg`. |
 | `FfprobePath` | `ffprobe` | Stream and duration inspection executable on `PATH` or a path such as `/usr/bin/ffprobe`. |
 | `MaxFileSizeMB` | `100` | Maximum download size in MB. Must be positive. |
@@ -58,8 +62,8 @@ Kuchma checks the captions and media files when `Reply.Enabled` is `true`.
 | `CooldownMinutes` | `60` | Window for a repeat warning and duration of silence after the warning, per sender, content and chat. Set to `0` to disable both. [See the timeline](workflow.md#bot-protection-and-cooldown). |
 | `ShameVideo` | `assets/repeat/shame.mp4` | Warning MP4. It can be silent. Required when the cooldown is enabled. |
 | `ShameTemplate` | `no-no-no` | Warning caption. Must contain text when the cooldown is enabled. |
-| `Template` | See below | Caption for text, image and video matches below 100%. Must include `{similarity}`. |
-| `ExactTemplate` | See below | Caption for 100% text, image and video matches and repeated URLs. Must contain text. |
+| `Template` | See below | Reply caption for text or media posts scoring below 100%. Must include `{similarity}`. |
+| `ExactTemplate` | See below | Reply caption for posts scoring 100% and repeated standalone URLs. Must contain text. |
 | `Animation` | Unset | Legacy path to a single GIF. Used only when `Animations` is omitted. |
 | `LinkTemplate` | Unset | Legacy fallback for `ExactTemplate`. An explicit `ExactTemplate` takes priority. |
 
@@ -74,8 +78,8 @@ Kuchma checks the captions and media files when `Reply.Enabled` is `true`.
 
 The example file uses “Рівень кучмізму” in place of “Збіг —” in `Template`. You can customize both captions.
 
-- `{similarity}%` displays the score with a percent sign.
-- `{first_seen}` links to the earliest matching post in the chat. Use `[тут]({first_seen})` to make **тут** clickable, or `{first_seen}` alone to show the URL.
+- `{similarity}%` displays the score with a percent sign. For a media post this is the lowest score among the matched attachment pairs and the caption.
+- `{first_seen}` links to the first message of the earliest matching post in the chat, including the first item of an album. Use `[тут]({first_seen})` to make **тут** clickable, or `{first_seen}` alone to show the URL.
 
 For channels and supergroups, captions and the `firstSeen` log field use [Telegram’s numeric message links](https://core.telegram.org/api/links#message-links). For example, chat `-1001234567890` and original message `42` give `https://t.me/c/1234567890/42`. Basic groups show `#42` in captions and `firstSeen=42` in logs.
 
@@ -103,7 +107,7 @@ Kuchma validates these settings even when analysis is off. Matching works indepe
 
 | Setting | Default | What it controls |
 | --- | --- | --- |
-| `Database` | `data/kuchma.db` | SQLite file for checkpoints, normalized text, forward metadata, links, fingerprints, descriptions, replies and cooldowns. |
+| `Database` | `data/kuchma.db` | SQLite file for checkpoints, post and album history, normalized text and captions, forward metadata, links, fingerprints, descriptions, replies and cooldowns. |
 | `Images` | `data/images` | Folder for images, video previews and any kept originals, organized by chat ID. |
 | `RetentionDays` | `30` | Days to keep files after download, from `0` to `365000`. Set to `0` to keep them indefinitely. Cleanup preserves files with pending work and keeps the matching history in SQLite. |
 
@@ -113,7 +117,7 @@ The example sets `Logging.Console` to `false`, so `--login`, `--once` and `--run
 
 | Setting | Default | What it controls |
 | --- | --- | --- |
-| `Level` | `Information` | Minimum severity. Choose `Verbose`, `Debug`, `Information`, `Warning`, `Error` or `Fatal`. `Critical` also means `Fatal`. Use `Debug` for checkpoints and PDQ distances. |
+| `Level` | `Information` | Minimum severity. Choose `Verbose`, `Debug`, `Information`, `Warning`, `Error` or `Fatal`. `Critical` also means `Fatal`. Use `Information` for post results and `Debug` for checkpoints. |
 | `Console` | `true` | Set to `true` to also print log entries to the terminal or systemd journal. |
 | `File` | `logs/kuchma.log` | Active log file. The name must end in `.log` and stays the same after rotation. |
 | `MaxFileSizeMB` | `10` | Rotate the log before the next entry once it reaches this size in MB. Minimum `1`. |

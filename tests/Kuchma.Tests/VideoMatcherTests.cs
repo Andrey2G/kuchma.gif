@@ -30,15 +30,21 @@ public sealed class VideoMatcherTests
         var similar = Frame(0x55);
         similar.Pdq[0] = 0xaa;
         var clip = new VideoFingerprint(100, [a, b, a]);
-        db.Record(post, new([1], a.Pdq, 100), null, video: new(clip, [2], null, null, false));
+        var settings = new Settings { Video = new() { Enabled = true } };
+        var file = new MediaFile(post, new([1], a.Pdq, 100), false, new(clip, [2], null));
+        db.RecordPost([new PostPart(post, "", [], file)], post.MessageId, settings, false);
         var next = post with { MessageId = 2 };
+        PostMatch? Find(byte hash, VideoFingerprint video, double threshold) =>
+            db.FindPost(next, new PostContext([new PostMedia(new([hash], a.Pdq, 100), video)], ""),
+                settings with { Video = settings.Video with { SimilarityThreshold = threshold } });
+
         var copy = new VideoFingerprint(95, [similar, b, similar]);
-        Assert.NotNull(db.FindVideo(next, [3], copy, 90, 50).Best);
-        Assert.Null(db.FindVideo(next, [3], copy, 99, 50).Best);
-        Assert.Null(db.FindVideo(next, [3], clip with { DurationSeconds = 94 }, 90, 50).Best);
-        Assert.Null(db.FindVideo(next, [3], clip with { Frames = [b, a, b] }, 90, 50).Best);
+        Assert.NotNull(Find(3, copy, 90));
+        Assert.Null(Find(3, copy, 99));
+        Assert.Null(Find(3, clip with { DurationSeconds = 94 }, 90));
+        Assert.Null(Find(3, clip with { Frames = [b, a, b] }, 90));
         var dark = Frame(0, 0);
-        Assert.True(db.FindVideo(next, [1], new(100, [dark, dark, dark]), 100, 50).Best?.Exact);
+        Assert.Equal(100, Find(1, new(100, [dark, dark, dark]), 100)?.Score);
     }
 
     [Fact]

@@ -13,8 +13,21 @@ internal sealed class TextMatcher
 
     public static string? Normalize(Message message)
     {
-        if (!TelegramClient.CanIndexContent(message) || message.message is not { Length: >= MinimumCharacters } text)
-            return null;
+        if (message.message is not { Length: >= MinimumCharacters }) return null;
+        string body = NormalizeCaption(message);
+        return IsSubstantial(body) ? body : null;
+    }
+
+    public static bool IsSubstantial(string normalized)
+    {
+        int spaces = normalized.AsSpan().Count(' ');
+        return spaces + 1 >= MinimumWords && normalized.Length - spaces >= MinimumCharacters;
+    }
+
+    public static string NormalizeCaption(Message message)
+    {
+        if (!TelegramClient.CanIndexContent(message) || message.message is not { Length: > 0 } text)
+            return "";
 
         // Blank out links before changing UTF-16 offsets. Keep article titles linked to actual posts.
         char[]? buffer = null;
@@ -33,7 +46,6 @@ internal sealed class TextMatcher
         text = Mentions.Replace(TelegramClient.PlainLinks().Replace(text, " "), " ");
 
         var result = new StringBuilder(text.Length);
-        int words = 0, characters = 0;
         bool inWord = false;
         foreach (char c in text)
         {
@@ -44,16 +56,11 @@ internal sealed class TextMatcher
             }
             // Han and kana typically have no spaces between words.
             bool standalone = c is >= '\u3400' and <= '\u9fff' or >= '\u3040' and <= '\u30ff';
-            if (!inWord || standalone)
-            {
-                if (words > 0) result.Append(' ');
-                words++;
-            }
+            if ((!inWord || standalone) && result.Length > 0) result.Append(' ');
             result.Append(char.ToLowerInvariant(c));
-            characters++;
             inWord = !standalone;
         }
-        return words >= MinimumWords && characters >= MinimumCharacters ? result.ToString() : null;
+        return result.ToString();
     }
 
     private readonly Dictionary<(string, string, string), int> counts = [];

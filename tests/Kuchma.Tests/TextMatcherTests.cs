@@ -8,6 +8,18 @@ public class TextMatcherTests
         "Перші відвідувачі вже пройшли маршрутом довжиною 12 кілометрів.";
 
     [Fact]
+    public void CaptionsKeepShortTextWithoutChangingStandaloneEligibility()
+    {
+        var message = new Message { message = "📷 НОВИНИ,  сьогодні! 10:30 @SomeNews https://example.org" };
+        Assert.Equal("новини сьогодні 10 30", TextMatcher.NormalizeCaption(message));
+        Assert.Null(TextMatcher.Normalize(message));
+        Assert.Equal("", TextMatcher.NormalizeCaption(new Message { message = "@SomeNews t.me/SomeNews" }));
+        Assert.Equal("", TextMatcher.NormalizeCaption(new Message { message = Report, ttl_period = 1 }));
+        var report = new Message { message = Report };
+        Assert.Equal(TextMatcher.Normalize(report), TextMatcher.NormalizeCaption(report));
+    }
+
+    [Fact]
     public void ForwardAndPasteKeepTheSameWordsDespiteDifferentLinksAndFormatting()
     {
         const string prefix = "📰 " + Report + "\n";

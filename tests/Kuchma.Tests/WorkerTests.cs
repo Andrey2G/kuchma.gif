@@ -17,6 +17,7 @@ public class WorkerTests : IDisposable
     {
         public long UserId => 100;
         public bool FailDownload;
+        public int? FailDownloadAt;
         public bool FailReply;
         public List<(long Chat, int Id, long Random, string Caption, string Media)> Attempts { get; } = [];
 
@@ -37,61 +38,60 @@ public class WorkerTests : IDisposable
         public async Task DownloadAsync(Message message, Stream output, CancellationToken ct)
         {
             using var bitmap = new SkiaSharp.SKBitmap(128, 128);
-            bitmap.Erase(SkiaSharp.SKColors.Blue);
+            bitmap.Erase(message.media is MessageMediaPhoto { photo: Photo { id: 456 } }
+                ? SkiaSharp.SKColors.Red : SkiaSharp.SKColors.Blue);
             using var image = bitmap.Encode(SkiaSharp.SKEncodedImageFormat.Jpeg, 90);
             await output.WriteAsync(image.ToArray(), ct);
-            if (FailDownload) throw new IOException();
+            if (FailDownload || message.id == FailDownloadAt) throw new IOException();
         }
     }
 
     [Fact]
-    public void MatchingIsLimitedToEarlierImagesOutsideTheAlbumInTheSameChat()
+    public void MatchingIsLimitedToEarlierEligibleImagesInTheSameChat()
     {
         using var store = new Store(Database);
         store.BeginChat(-1, "A", 0, false);
-        var first = new ImagePost(-1, 1, 5, 7, DateTime.UtcNow, "one");
+        var first = new ImagePost(-1, 1, 5, null, DateTime.UtcNow, "one");
         var hash = new Fingerprint(new byte[32], new byte[32], 70);
-        store.Record(first, hash, null);
+        store.SavePhoto(first, hash);
+        PostMatch? Find(Post post, Fingerprint fingerprint, int quality = 50) =>
+            store.FindPost(post, new([new(fingerprint)], ""), Options with { Matching = new() { MinimumQuality = quality } });
         var next = first with { MessageId = 2, AlbumId = null };
-        Assert.Null(store.FindBest(next with { ChatId = -2 }, hash, 50));
-        Assert.Null(store.FindBest(next with { AlbumId = 7 }, hash, 50));
-        Assert.Null(store.FindBest(first with { AlbumId = null }, hash, 50));
-        Assert.True(store.FindBest(next, hash with { Quality = 0 }, 50)?.Exact);
+        Assert.Null(Find(next with { ChatId = -2 }, hash, 50));
+        Assert.Null(Find(first with { AlbumId = null }, hash, 50));
+        Assert.Equal(100, Find(next, hash with { Quality = 0 })?.Score);
         var changed = new Fingerprint([1], new byte[32], 75);
         changed.Pdq[0] = 255;
         changed.Pdq[1] = 15;
-        Assert.Equal(95.3125, store.FindBest(next, changed, 50)?.Score);
-        Assert.Null(store.FindBest(next, changed with { Quality = 49 }, 50));
-        Assert.Null(store.FindBest(next, changed, 71));
-        store.Record(next, changed, null);
+        Assert.Equal(95.3125, Find(next, changed, 50)?.Score);
+        Assert.Null(Find(next, changed with { Quality = 49 }, 50));
+        Assert.Null(Find(next, changed, 71));
+        store.SavePhoto(next, changed);
         changed.Pdq[1] = 255;
         var third = next with { MessageId = 3 };
-        Assert.Equal(2, store.FindBest(third, changed with { Sha256 = [2] }, 50)?.MessageId);
+        Assert.Equal(2, Find(third, changed with { Sha256 = [2] }, 50)?.FirstSeenId);
     }
 
     [Fact]
-    public void FirstSeenUsesTheEarliestQualifyingImageEvenWhenALaterCopyIsExact()
+    public void FirstSeenAndScoreUseTheEarliestQualifyingPostEvenWhenALaterCopyIsExact()
     {
         using var store = new Store(Database);
         store.BeginChat(-1, "A", 0, false);
         store.BeginChat(-2, "B", 0, false);
-        var post = new ImagePost(-1, 10, 1, 77, DateTime.UtcNow, "image.jpg");
+        var post = new ImagePost(-1, 10, 1, null, DateTime.UtcNow, "image.jpg");
         var hash = new Fingerprint([1], new byte[32], 80);
         var similar = new Fingerprint([2], new byte[32], 80);
         similar.Pdq[0] = 255;
-        store.Record(post with { ChatId = -2, MessageId = 1 }, hash, null);
-        store.Record(post with { MessageId = 2 }, hash, null);
-        store.Record(post with { MessageId = 3, AlbumId = null }, similar with { Quality = 20 }, null);
+        store.SavePhoto(post with { ChatId = -2, MessageId = 1 }, hash);
+        store.SavePhoto(post with { MessageId = 3, AlbumId = null }, similar with { Quality = 20 });
         var unrelated = new Fingerprint([3], Enumerable.Repeat(byte.MaxValue, 32).ToArray(), 80);
-        store.Record(post with { MessageId = 4, AlbumId = null }, unrelated, null);
-        store.Record(post with { MessageId = 5, AlbumId = null }, similar, null);
-        store.Record(post with { MessageId = 6, AlbumId = null }, hash, null);
-        var best = store.FindBest(post, hash, 50);
-        Assert.Equal(6, best?.MessageId);
-        store.Record(post, hash, best, allowReply: true);
-        var reply = Assert.Single(store.PendingReplies(-1, Options.Matching));
+        store.SavePhoto(post with { MessageId = 4, AlbumId = null }, unrelated);
+        store.SavePhoto(post with { MessageId = 5, AlbumId = null }, similar);
+        store.SavePhoto(post with { MessageId = 6, AlbumId = null }, hash);
+        store.SavePhoto(post, hash, allowReply: true);
+        var reply = Assert.Single(store.PendingReplies(-1));
         Assert.Equal(5, reply.FirstSeenId);
-        Assert.Equal(100, reply.Score);
+        Assert.Equal(96.875, reply.Score);
         Assert.True(reply.IsRepeat);
     }
 
@@ -106,12 +106,12 @@ public class WorkerTests : IDisposable
         {
             var worker = new Worker(settings, store, source);
             await worker.RunOnceAsync(source.Chats, default);
-            // Two matching images in one album count as a single earlier post.
+            // An album cannot count as a previous single-photo post.
             source.Posts[-1].AddRange([PhotoPost(1, 7), PhotoPost(2, 7), PhotoPost(3), PhotoPost(4)]);
             source.Posts[-2].Add(PhotoPost(1));
             Assert.False(await worker.RunOnceAsync(source.Chats, default));
             var first = Assert.Single(source.Attempts);
-            Assert.Equal(3, first.Id);
+            Assert.Equal(4, first.Id);
             Assert.Equal(gif, first.Media);
         }
         source.FailReply = false;
@@ -119,12 +119,11 @@ public class WorkerTests : IDisposable
         source.Posts[-2].Add(PhotoPost(2));
         using var reopened = new Store(Database);
         Assert.True(await new Worker(settings, reopened, source).RunOnceAsync(source.Chats, default));
-        Assert.Equal(5, source.Attempts.Count);
+        Assert.Equal(4, source.Attempts.Count);
         Assert.Equal(source.Attempts[0], source.Attempts[1]);
-        Assert.Equal((4, settings.Reply.RepeatVideo), (source.Attempts[2].Id, source.Attempts[2].Media));
-        Assert.Equal((5, settings.Reply.RepeatVideo), (source.Attempts[3].Id, source.Attempts[3].Media));
-        Assert.Equal((-2L, 2, gif), (source.Attempts[4].Chat, source.Attempts[4].Id, source.Attempts[4].Media));
-        Assert.All(source.Attempts, attempt => Assert.EndsWith("#1", attempt.Caption));
+        Assert.Equal((5, settings.Reply.RepeatVideo), (source.Attempts[2].Id, source.Attempts[2].Media));
+        Assert.Equal((-2L, 2, gif), (source.Attempts[3].Chat, source.Attempts[3].Id, source.Attempts[3].Media));
+        Assert.All(source.Attempts, attempt => Assert.EndsWith(attempt.Chat == -1 ? "#3" : "#1", attempt.Caption));
     }
 
     [Fact]
@@ -145,17 +144,17 @@ public class WorkerTests : IDisposable
             Assert.Equal(2, store.ReadCheckpoint(-1)?.LastId);
             Assert.False(Directory.Exists(Path.Combine(folder.FullName, "-1")));
             Assert.Empty(source.Attempts);
-            source.Posts[-1].Add(PhotoPost(3));
+            source.Posts[-1].AddRange([PhotoPost(3, 6), PhotoPost(4, 6)]);
             Assert.True(await new Worker(Options, store, source).RunOnceAsync(source.Chats, default));
-            Assert.Empty(store.PendingReplies(-1, live.Matching));
-            source.Posts[-1].AddRange([PhotoPost(4, 7), PhotoPost(5, 7)]);
+            Assert.Empty(store.PendingReplies(-1));
+            source.Posts[-1].AddRange([PhotoPost(5, 7), PhotoPost(6, 7)]);
             source.Posts[-2].Add(PhotoPost(4));
             source.FailReply = true;
             Assert.False(await new Worker(live, store, source).RunOnceAsync(source.Chats, default));
-            var pending = Assert.Single(store.PendingReplies(-1, live.Matching));
-            Assert.Equal(4, pending.MessageId);
+            var pending = Assert.Single(store.PendingReplies(-1));
+            Assert.Equal(5, pending.MessageId);
             Assert.Equal(3, pending.FirstSeenId);
-            Assert.Empty(store.PendingReplies(-2, live.Matching));
+            Assert.Empty(store.PendingReplies(-2));
         }
         source.FailReply = false;
         using var reopened = new Store(Database);
@@ -164,9 +163,9 @@ public class WorkerTests : IDisposable
         Assert.True(await worker.RunOnceAsync(source.Chats, default));
         Assert.Equal(2, source.Attempts.Count);
         Assert.Equal(source.Attempts[0], source.Attempts[1]);
-        Assert.Equal((-1L, 4, source.Attempts[0].Random, "Це ж було вже! Перше згадування — #3", gif),
+        Assert.Equal((-1L, 5, source.Attempts[0].Random, "Це ж було вже! Перше згадування — #3", gif),
             source.Attempts[0]);
-        Assert.Empty(reopened.PendingReplies(-1, live.Matching));
+        Assert.Empty(reopened.PendingReplies(-1));
     }
 
     private Worker WorkerWithReplies(Store store, Source source, bool? includeOwn = null)
@@ -224,13 +223,13 @@ public class WorkerTests : IDisposable
             new Message { id = 4, message = url }, PhotoPost(5)
         ]);
         Assert.True(await worker.RunOnceAsync(source.Chats, default));
-        int[] expected = includeOwn ? [2, 3, 4, 5] : [4, 5];
+        int[] expected = includeOwn ? [3, 4, 5] : [4, 5];
         Assert.Equal(expected, source.Attempts.Select(a => a.Id));
         Assert.Equal(5, store.ReadCheckpoint(-1)?.LastId);
     }
 
     [Fact]
-    public async Task SkipsOwnReactionCaptionsButMatchesOwnTextRepliesAndIncomingCaptions()
+    public async Task SkipsReactionCaptionsButMatchesStandaloneTextReplies()
     {
         const string url = "https://t.me/News/42";
         static Message Reaction(int id, string mime) => new()
@@ -249,11 +248,11 @@ public class WorkerTests : IDisposable
         source.Posts[-1].AddRange([
             Reaction(2, "image/gif"), Reaction(3, "video/mp4"),
             new Message { id = 4, flags = Message.Flags.out_, reply_to = new MessageReplyHeader { reply_to_msg_id = 1 }, message = url },
-            incoming
+            incoming, new Message { id = 6, message = url }
         ]);
         Assert.True(await worker.RunOnceAsync(source.Chats, default));
         var reply = Assert.Single(source.Attempts);
-        Assert.Equal(5, reply.Id);
+        Assert.Equal(6, reply.Id);
         Assert.EndsWith("#4", reply.Caption);
     }
 
@@ -304,11 +303,11 @@ public class WorkerTests : IDisposable
         Assert.Equal(source.Attempts[0], source.Attempts[1]);
         var third = source.Attempts[2];
         Assert.Equal((7, "Вже було — #2", options.Reply.RepeatVideo), (third.Id, third.Caption, third.Media));
-        Assert.Empty(reopened.PendingReplies(-1, options.Matching));
+        Assert.Empty(reopened.PendingReplies(-1));
     }
 
     [Fact]
-    public async Task IgnoresOldInviteMatchesAndStillRepliesToARepeatedArticleInTheCaption()
+    public async Task IgnoresOldInviteMatchesAndRequiresAStandaloneArticleToRepeat()
     {
         const string invite = "https://t.me/+-Example_123";
         const string article = "https://news.example/article";
@@ -321,19 +320,19 @@ public class WorkerTests : IDisposable
         var post = new Post(-1, 1, null, DateTime.UtcNow);
         store.RecordMessage(post, [invite], allowReply: false);
         store.RecordMessage(post with { MessageId = 2 }, [invite], allowReply: true);
-        Assert.Single(store.PendingReplies(-1, Options.Matching));
+        Assert.Single(store.PendingReplies(-1));
 
         var photo = PhotoPost(4);
         photo.message = $"Join {article}";
         photo.entities = [new MessageEntityTextUrl { length = 4, url = invite }];
         source.Posts[-1].AddRange([new Message { id = 3, message = article }, photo,
-            new Message { id = 5, message = invite }]);
+            new Message { id = 5, message = invite }, new Message { id = 6, message = article }]);
         Assert.True(await worker.RunOnceAsync(source.Chats, default));
         var reply = Assert.Single(source.Attempts);
-        Assert.Equal(4, reply.Id);
+        Assert.Equal(6, reply.Id);
         Assert.EndsWith("#3", reply.Caption);
-        Assert.Empty(store.PendingReplies(-1, Options.Matching));
-        Assert.Equal(5, store.ReadCheckpoint(-1)?.LastId);
+        Assert.Empty(store.PendingReplies(-1));
+        Assert.Equal(6, store.ReadCheckpoint(-1)?.LastId);
     }
 
     [Fact]
@@ -353,48 +352,125 @@ public class WorkerTests : IDisposable
         source.Posts[-1].Add(photo);
         Assert.False(await worker.RunOnceAsync(source.Chats, default));
         Assert.Equal(1, store.ReadCheckpoint(-1)?.LastId);
-        Assert.Empty(store.PendingReplies(-1, options.Matching));
+        Assert.Empty(store.PendingReplies(-1));
 
         source.FailDownload = false;
         var duplicate = PhotoPost(3);
         duplicate.message = $"{news} {channel}";
         source.Posts[-1].AddRange([duplicate, new Message { id = 4, message = $"{channel} {news}" }]);
         Assert.False(await worker.RunOnceAsync(source.Chats, default));
-        var pending = store.PendingReplies(-1, options.Matching);
-        Assert.Equal([(2, 1, true), (3, 2, false), (4, 3, true)],
+        var pending = store.PendingReplies(-1);
+        Assert.Equal([(3, 2, false), (4, 1, true)],
             pending.Select(p => (p.MessageId, p.FirstSeenId, p.IsLink)));
         Assert.All(pending, reply => Assert.False(reply.IsRepeat));
         source.FailReply = false;
         Assert.True(await worker.RunOnceAsync(source.Chats, default));
-        Assert.Empty(store.PendingReplies(-1, options.Matching));
+        Assert.Empty(store.PendingReplies(-1));
+    }
+
+    [Theory]
+    [InlineData(2)]
+    [InlineData(3)]
+    public async Task SinglePhotoCannotTriggerAReplyForAnAlbumSharingPhotoCaptionAndLink(int count)
+    {
+        const string caption = "The local fire department released new aerial photographs of the snowy forest " +
+            "near the northern border early this morning. https://example.org/story";
+        var source = new Source();
+        using var store = new Store(Database);
+        var worker = WorkerWithReplies(store, source);
+        await worker.RunOnceAsync(source.Chats, default);
+        var single = PhotoPost(1);
+        single.message = caption;
+        source.Posts[-1].Add(single);
+        void AddAlbum(int firstId, int sharedIndex)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                var member = PhotoPost(firstId + i, firstId);
+                if (i == sharedIndex) member.message = caption;
+                else member.media = new MessageMediaPhoto { photo = new Photo { id = 456 } };
+                source.Posts[-1].Add(member);
+            }
+        }
+        AddAlbum(2, 0);
+        source.Posts[-1].Add(new Message { id = 8, message = caption });
+        Assert.True(await worker.RunOnceAsync(source.Chats, default));
+        Assert.Empty(source.Attempts);
+        Assert.Empty(store.PendingReplies(-1));
+        Assert.Equal(8, store.ReadCheckpoint(-1)?.LastId);
+
+        // A fully matching album in reverse order should link to the album, never the single.
+        AddAlbum(9, count - 1);
+        Assert.True(await worker.RunOnceAsync(source.Chats, default));
+        var reply = Assert.Single(source.Attempts);
+        Assert.Equal(9, reply.Id);
+        Assert.EndsWith("#2", reply.Caption);
+        Assert.EndsWith(".gif", reply.Media);
     }
 
     [Fact]
-    public void AlbumsCountOnceAcrossLinksAndImagesAndDryRunsStaySilent()
+    public async Task FailedSecondDownloadDoesNotCommitOrReplyToTheFirstMember()
     {
-        const string url = "t.me/News/42";
+        var source = new Source { FailDownloadAt = 4 };
         using var store = new Store(Database);
-        store.BeginChat(-1, "A", 0, false);
-        var first = new Post(-1, 1, 11, DateTime.UtcNow);
-        store.RecordMessage(first, [url], allowReply: false);
-        store.RecordMessage(first with { MessageId = 2 }, [url], allowReply: true);
-        Assert.Empty(store.PendingReplies(-1, Options.Matching));
+        var worker = WorkerWithReplies(store, source);
+        await worker.RunOnceAsync(source.Chats, default);
+        source.Posts[-1].AddRange([PhotoPost(1, 10), PhotoPost(2, 10), PhotoPost(3, 20), PhotoPost(4, 20)]);
+        Assert.False(await worker.RunOnceAsync(source.Chats, default));
+        Assert.Equal(2, store.ReadCheckpoint(-1)?.LastId);
+        Assert.False(store.HasAlbumItem(-1, 20, 3));
+        Assert.False(File.Exists(Path.Combine(folder.FullName, "-1", "3.jpg")));
+        Assert.True(File.Exists(Path.Combine(folder.FullName, "-1", "1.jpg")));
+        Assert.Empty(source.Attempts);
+        source.FailDownloadAt = null;
+        Assert.True(await worker.RunOnceAsync(source.Chats, default));
+        Assert.Equal(4, store.ReadCheckpoint(-1)?.LastId);
+        Assert.EndsWith("#1", Assert.Single(source.Attempts).Caption);
+    }
 
-        var image = new ImagePost(-1, 3, 1, null, DateTime.UtcNow, "a.jpg");
-        var hash = new Fingerprint([1], new byte[32], 75);
-        store.Record(image, hash, null);
-        store.RecordMessage(first with { MessageId = 4, AlbumId = 22 }, [url], allowReply: true);
-        var copy = image with { MessageId = 5, AlbumId = 22 };
-        store.Record(copy, hash, store.FindBest(copy, hash, 50), allowReply: true);
-        var reply = Assert.Single(store.PendingReplies(-1, Options.Matching));
-        Assert.True(reply.IsLink);
-        Assert.False(reply.IsRepeat);
-        Assert.Equal((4, 1), (reply.MessageId, reply.FirstSeenId));
-        store.CompleteReply(reply, 50);
-        store.RecordMessage(first with { MessageId = 6, AlbumId = null }, [url], allowReply: false);
-        Assert.Empty(store.PendingReplies(-1, Options.Matching));
-        store.RecordMessage(first with { MessageId = 7, AlbumId = null }, [url], allowReply: true);
-        Assert.True(Assert.Single(store.PendingReplies(-1, Options.Matching)).IsRepeat);
+    [Fact]
+    public async Task APartialAlbumSurvivesRestartAndOnlyMatchesAfterItsSecondMemberArrives()
+    {
+        var source = new Source();
+        using (var store = new Store(Database))
+        {
+            var worker = WorkerWithReplies(store, source);
+            await worker.RunOnceAsync(source.Chats, default);
+            source.Posts[-1].AddRange([PhotoPost(1), PhotoPost(2, 11), PhotoPost(3, 11), PhotoPost(4, 22)]);
+            Assert.True(await worker.RunOnceAsync(source.Chats, default));
+            Assert.Empty(source.Attempts);
+            Assert.True(store.HasAlbumItem(-1, 22, 4));
+        }
+        using var reopened = new Store(Database);
+        source.Posts[-1].Add(PhotoPost(5, 22));
+        Assert.True(await WorkerWithReplies(reopened, source).RunOnceAsync(source.Chats, default));
+        var reply = Assert.Single(source.Attempts);
+        Assert.Equal(4, reply.Id);
+        Assert.EndsWith("#2", reply.Caption);
+    }
+
+    [Theory]
+    [InlineData(10)]
+    [InlineData(20)]
+    public async Task LateMembersInvalidatePendingRepliesForEitherAlbum(long changedAlbum)
+    {
+        var source = new Source { FailReply = true };
+        using var store = new Store(Database);
+        var worker = WorkerWithReplies(store, source);
+        await worker.RunOnceAsync(source.Chats, default);
+        source.Posts[-1].AddRange([PhotoPost(1, 10), PhotoPost(2, 10), PhotoPost(3, 20), PhotoPost(4, 20),
+            new Message { id = 5 }]);
+        Assert.False(await worker.RunOnceAsync(source.Chats, default));
+        Assert.Single(store.PendingReplies(-1));
+        source.FailReply = false;
+        source.FailDownloadAt = 6;
+        source.Posts[-1].AddRange([PhotoPost(6, changedAlbum), new Message { id = 7 }]);
+        Assert.False(await worker.RunOnceAsync(source.Chats, default));
+        Assert.Single(source.Attempts);
+        source.FailDownloadAt = null;
+        Assert.True(await worker.RunOnceAsync(source.Chats, default));
+        Assert.Empty(store.PendingReplies(-1));
+        Assert.Single(source.Attempts);
     }
 
     [Fact]
@@ -439,7 +515,7 @@ public class WorkerTests : IDisposable
         Assert.Equal(-2, Assert.Single(store.PendingAnalysis(options)).ChatId);
         var different = new ImagePost(-1, 4, 77, null, DateTime.UtcNow, "-1/4.jpg");
         var sameVisual = ImageMatcher.Compute(one.Path) with { Sha256 = [2] };
-        store.Record(different, sameVisual, null, analyze: true);
+        store.SavePhoto(different, sameVisual, analyze: true);
         Assert.Empty(store.PendingAnalysis(firstChat));
         File.Copy(one.Path, Path.Combine(folder.FullName, "-1", "4.jpg"));
         Assert.Single(store.PendingAnalysis(firstChat));
@@ -466,7 +542,7 @@ public class WorkerTests : IDisposable
         Assert.False(File.Exists(first));
         Assert.True(File.Exists(pending.Path));
         var third = new ImagePost(-1, 3, 42, null, DateTime.UtcNow, "-1/3.jpg");
-        Assert.Equal(1, store.FindBest(third, ImageMatcher.Compute(pending.Path), 50)?.MessageId);
+        Assert.Equal(1, store.FindPost(third, new([new(ImageMatcher.Compute(pending.Path))], ""), Options)?.FirstSeenId);
         Assert.Throws<InvalidDataException>(() => Store.ImagePath(folder.FullName, -1, 1, "../unexpected.jpg"));
     }
 
@@ -540,5 +616,16 @@ public class WorkerTests : IDisposable
         Assert.False(TelegramClient.IsImage(file));
         doc.attributes = [new DocumentAttributeAnimated()];
         Assert.False(TelegramClient.IsImage(file));
+    }
+}
+
+
+internal static class TestMedia
+{
+    internal static void SavePhoto(this Store store, ImagePost post, Fingerprint hash,
+        bool allowReply = false, bool analyze = false, MatchingSettings? matching = null)
+    {
+        store.RecordPost([new PostPart(post, "", [], new MediaFile(post, hash, analyze))], post.MessageId,
+            new Settings { Matching = matching ?? new() }, allowReply);
     }
 }

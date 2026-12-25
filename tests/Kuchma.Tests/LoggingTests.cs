@@ -169,10 +169,10 @@ public sealed class LoggingTests : IDisposable
         Assert.Contains("Poll completed chats=2 messages=0", text);
         Assert.Contains("messages=2 images=2 links=2 replies=1", text);
         Assert.Contains("checkpoint=2", text);
-        Assert.Contains("Link chat=-1 message=2 match=True firstSeen=1 ", text);
-        Assert.Contains("Text chat=-1 message=2 match=True similarity=100% firstSeen=1 queued=False", text);
+        Assert.DoesNotContain("Link chat=-1 message=2 match=True", text);
+        Assert.DoesNotContain("Text chat=-1 message=2 match=True", text);
         Assert.Contains("texts=2", text);
-        Assert.Contains("Image saved chat=-1 message=2 match=True similarity=100%", text);
+        Assert.Contains("Post saved chat=-1 message=2 images=1 videos=0 match=True similarity=100%", text);
         Assert.Contains("Reply sent chat=-1 message=2", text);
         Assert.Contains("firstSeen=1 action=Normal", text);
         Assert.Contains("action=Shame", text);

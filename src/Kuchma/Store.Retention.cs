@@ -24,6 +24,8 @@ internal sealed partial class Store
             SELECT id, chat_id, message_id, file_path, original_path FROM images LEFT JOIN videos ON image_id=images.id
             WHERE file_path IS NOT NULL AND downloaded_at < $cutoff
                 AND analysis_status <> 'pending' AND reply_status <> 'pending'
+                  AND NOT EXISTS (SELECT 1 FROM post_items m JOIN posts p ON p.chat_id=m.chat_id AND p.message_id=m.post_id
+                      WHERE m.chat_id=images.chat_id AND m.message_id=images.message_id AND p.reply_status='pending')
             """, ("$cutoff", now.AddDays(-settings.RetentionDays).ToString("yyyy-MM-dd HH:mm:ss",
                 System.Globalization.CultureInfo.InvariantCulture)));
         var expired = new List<(long Id, string Path, string? Original)>();
@@ -47,6 +49,8 @@ internal sealed partial class Store
                 using var update = Command("""
                     UPDATE images SET file_path=NULL WHERE id=$id AND file_path IS NOT NULL
                         AND analysis_status <> 'pending' AND reply_status <> 'pending'
+                        AND NOT EXISTS (SELECT 1 FROM post_items m JOIN posts p ON p.chat_id=m.chat_id AND p.message_id=m.post_id
+                            WHERE m.chat_id=images.chat_id AND m.message_id=images.message_id AND p.reply_status='pending')
                     """, ("$id", item.Id));
                 update.Transaction = transaction;
                 if (update.ExecuteNonQuery() == 0) continue;

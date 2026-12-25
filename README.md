@@ -1,6 +1,6 @@
 # kuchma.gif
 
-Kuchma is a Linux client that uses your Telegram account to spot repeated [text](docs/workflow.md#text-matching), images, [videos](docs/QUICKSTART.md#video-matching) and links within each group or channel. The example configuration starts in dry-run mode. Enable replies to send a GIF or video with a link to the first matching post. Only partial matches show a score by default.
+Kuchma is a Linux client that uses your Telegram account to spot repeated posts in each group or channel. It compares photos, [videos](docs/QUICKSTART.md#video-matching), captions, [text](docs/workflow.md#text-matching) and links. The example configuration starts in dry-run mode. Enable replies to send a GIF or video with a link to the first matching post.
 
 **[Quickstart](docs/QUICKSTART.md)** · [Workflow](docs/workflow.md) · [Telegram setup](docs/telegram-setup.md) · [Configuration](docs/configuration.md) · [Example settings](appsettings.example.json) · [Linux service](docs/QUICKSTART.md#linux-service) · [Troubleshooting](docs/troubleshooting.md)
 
@@ -8,22 +8,23 @@ Kuchma is a Linux client that uses your Telegram account to spot repeated [text]
 
 ```mermaid
 flowchart TD
-    A["New message"] --> B["Compare images, videos, text and URLs within this chat"]
-    B --> C[("Save the result and message ID in SQLite")]
-    C -->|Match and replies enabled| R{"Recent reply to this sender<br/>for this content?"}
-    R -->|None| D{"Two or more earlier posts?"}
-    R -->|Normal reply| H["Send the warning video once"]
-    R -->|Warning| I["Skip the reply"]
-    D -->|No| F["Reply with a random GIF"]
-    D -->|Yes| G["Reply with a video with sound"]
-    C -.->|Descriptions enabled| E["Ollama describes the image or video preview<br/>and extracts visible text"]
+    A["Read new messages in one chat"] --> B["Group each album into one post"]
+    B --> C{"Media attached?"}
+    C -->|Yes| D["Compare all photos, videos<br/>and the combined caption"]
+    C -->|No| E["Check for repeated wording<br/>and exact URLs"]
+    D --> F[("Save the result and checkpoint in SQLite")]
+    E --> F
+    F -->|Match and replies enabled| G["Apply the cooldown and<br/>send at most one reply"]
+    D -.->|Optional| H["Ollama describes saved media separately"]
 ```
 
-Kuchma compares the wording of forwards, pasted messages and captions at a 95% threshold by default. It ignores Telegram invitations, username-only links and bot referrals. Links to specific posts still count and must match exactly.
+**An album counts as one post.** A photo on its own and an album containing that photo plus another one are different posts. Reordering the same two photos with the same caption still matches. [See how Kuchma compares media posts](docs/workflow.md#media-posts).
 
-Identical files score 100%. The default PDQ thresholds are 95% for images and 90% across sampled video frames. Video matching is optional and uses FFmpeg. Ollama runs independently of matching.
+By default, each photo needs 95% similarity, each video needs 90% across sampled frames, and long captions and standalone text need 95%. Video matching is optional and uses FFmpeg. Only partial matches show a score by default.
 
-SQLite stores normalized message text, fingerprints, URLs, matches and checkpoints locally. Set `Matching.TextSimilarityThreshold` to `0` to disable text storage and comparison for new posts.
+For messages without media, Kuchma recognizes forwarded or pasted wording and exact links to articles and specific Telegram posts. It skips Telegram invitations, username-only links and bot referrals.
+
+SQLite stores post history, normalized text, fingerprints, URLs and checkpoints locally. Set `Matching.TextSimilarityThreshold` to `0` to stop storing new text and ignore wording, including media captions.
 
 ## Polling and replies
 

@@ -22,7 +22,7 @@ public sealed class AnalysisRetryStoreTests : IDisposable
         Directory.CreateDirectory(Path.Combine(folder.FullName, chat.ToString()));
         File.WriteAllBytes(Path.Combine(folder.FullName, relative), [content]);
         var post = new ImagePost(chat, message, message, null, DateTime.UtcNow, relative);
-        store.Record(post, new Fingerprint([content], new byte[32], 80), null, analyze: true);
+        store.SavePhoto(post, new Fingerprint([content], new byte[32], 80), analyze: true);
     }
 
     private SqliteConnection OpenDatabase()

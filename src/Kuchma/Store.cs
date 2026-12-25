@@ -123,6 +123,7 @@ internal sealed partial class Store : IDisposable
             """);
         schema.ExecuteNonQuery();
         EnsureAnalysisColumns();
+        EnsurePosts();
     }
 
     private void EnsureAnalysisColumns()
@@ -173,21 +174,20 @@ internal sealed partial class Store : IDisposable
         return new(start, boundary);
     }
 
-    public void RecordMessage(Post post, string[] links, bool allowReply)
+    public void RecordMessage(Post post, string[] links, bool allowReply, int? checkpoint = null)
     {
         using var transaction = connection.BeginTransaction();
-        SaveMessage(post, links, allowReply, transaction);
+        SaveContent(post, links, allowReply, transaction);
+        Advance(post.ChatId, checkpoint ?? post.MessageId, transaction);
         transaction.Commit();
     }
 
-    // Media, caption text, links and the checkpoint commit together. The first match owns the reply.
-    private void SaveMessage(Post post, string[]? links, bool allowReply, SqliteTransaction transaction)
+    private void SaveContent(Post post, string[] links, bool allowReply, SqliteTransaction transaction, bool media = false)
     {
         if (post.Text is { } text)
             SaveText(post, text, allowReply, transaction);
-        if (links is { Length: > 0 })
-            SaveLinks(post, links, allowReply && post.Text?.Match == null, transaction);
-        Advance(post.ChatId, post.MessageId, transaction);
+        if (links.Length > 0)
+            SaveLinks(post, links, allowReply && post.Text?.Match == null, transaction, media);
     }
 
     public void Advance(long chatId, int id, SqliteTransaction? transaction = null)

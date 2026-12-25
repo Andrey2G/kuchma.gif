@@ -3,13 +3,13 @@ using Serilog;
 
 namespace Kuchma;
 
-internal sealed record TextMatch(int FirstSeenId, double Score, bool IsRepeat);
+internal sealed record PostMatch(int FirstSeenId, double Score, bool IsRepeat);
 internal sealed record PostText(string Body, int WordCount, bool Forwarded, long? SourceChatId,
-    int? SourceMessageId, TextMatch? Match);
+    int? SourceMessageId, PostMatch? Match);
 
 internal sealed partial class Store
 {
-    public TextMatch? FindText(Post post, TextMatcher text, double threshold)
+    public PostMatch? FindText(Post post, TextMatcher text, double threshold)
     {
         // With n and m three-word phrases the Dice score cannot exceed 200 * min(n,m) / (n+m).
         // Round outwards so the index never drops a candidate exactly at the threshold.
@@ -18,13 +18,14 @@ internal sealed partial class Store
         using var query = Command("""
             SELECT message_id, album_id, normalized_text FROM texts
             WHERE chat_id=$chat AND message_id < $message
+              AND NOT EXISTS (SELECT 1 FROM post_items i WHERE i.chat_id=texts.chat_id AND i.message_id=texts.message_id)
               AND ($album IS NULL OR album_id IS NOT $album)
               AND word_count BETWEEN $min AND $max
             ORDER BY message_id
             """, ("$chat", post.ChatId), ("$message", post.MessageId), ("$album", post.AlbumId),
             ("$min", Math.Floor(phrases * ratio) + 2), ("$max", Math.Ceiling(phrases / ratio) + 2));
         using var rows = query.ExecuteReader();
-        TextMatch? first = null;
+        PostMatch? first = null;
         long? firstAlbum = null;
         while (rows.Read())
         {
@@ -34,7 +35,7 @@ internal sealed partial class Store
             if (score < threshold) continue;
             // Keep the score of the actual post linked in the reply.
             if (first != null) return first with { IsRepeat = true };
-            first = new TextMatch(rows.GetInt32(0), score, false);
+            first = new PostMatch(rows.GetInt32(0), score, false);
             firstAlbum = album;
         }
         return first;

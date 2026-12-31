@@ -15,11 +15,19 @@ internal static class ImageMatcher
 
     public static Fingerprint Compute(string path)
     {
+        using var bitmap = Decode(path, out var sha256);
+        using var hasher = new PdqHasher();
+        var result = hasher.FromBitmap(bitmap, path);
+        return new Fingerprint(sha256, Convert.FromHexString(result.Hash.toHexString()), result.Quality);
+    }
+
+    internal static SKBitmap Decode(string path, out byte[] sha256)
+    {
         using var file = File.OpenRead(path);
         if (file.Length is 0 or > MaxFileBytes)
             throw new InvalidDataException("Empty or oversized image.");
 
-        byte[] sha256 = SHA256.HashData(file);
+        sha256 = SHA256.HashData(file);
         file.Position = 0;
         using var codec = SKCodec.Create(file) ?? throw new InvalidDataException("Unsupported image.");
         var info = codec.Info;
@@ -29,13 +37,11 @@ internal static class ImageMatcher
             throw new InvalidDataException("Animated images are excluded.");
 
         // Request the same pixel layout on Windows and Linux. Reject partial decodes.
-        using var bitmap = new SKBitmap(info.Width, info.Height, SKColorType.Bgra8888, SKAlphaType.Premul);
-        if (codec.GetPixels(bitmap.Info, bitmap.GetPixels()) != SKCodecResult.Success)
-            throw new InvalidDataException("Incomplete or damaged image.");
-
-        using var hasher = new PdqHasher();
-        var result = hasher.FromBitmap(bitmap, path);
-        return new Fingerprint(sha256, Convert.FromHexString(result.Hash.toHexString()), result.Quality);
+        var bitmap = new SKBitmap(info.Width, info.Height, SKColorType.Bgra8888, SKAlphaType.Premul);
+        if (codec.GetPixels(bitmap.Info, bitmap.GetPixels()) == SKCodecResult.Success)
+            return bitmap;
+        bitmap.Dispose();
+        throw new InvalidDataException("Incomplete or damaged image.");
     }
 
     public static int Distance(byte[] left, byte[] right)

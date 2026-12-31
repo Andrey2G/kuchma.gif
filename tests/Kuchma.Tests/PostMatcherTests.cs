@@ -35,6 +35,40 @@ public class PostMatcherTests
     }
 
     [Fact]
+    public void OnlyEligibleNearMissesUsePixelsAndEveryAlbumMemberMustStillMatch()
+    {
+        var original = Image(1);
+        var resized = Image(2);
+        Array.Fill(resized.Hash.Pdq, (byte)255, 0, 3); // 24 bits apart, 90.625% PDQ.
+        var other = Image(3);
+        Array.Fill(other.Hash.Pdq, (byte)255);
+        var first = new PostContext([original], "");
+        var next = new PostContext([resized], "");
+        int calls = 0;
+        double? pixels = 99.7;
+        PostComparison? Check(PostContext a, PostContext b) =>
+            PostMatcher.Compare(a, b, new(), new() { SimilarityThreshold = 99 }, (_, _) => { calls++; return pixels; });
+
+        Assert.Null(Check(next, first with { Caption = "another message" }));
+        Assert.Null(Check(next, new([original, other], "")));
+        Assert.Null(Check(next, new([other], "")));
+        Assert.Null(Check(next, new([Image(1, quality: 49)], "")));
+        Assert.Null(Check(new([Clip(1)], ""), new([Clip(2, bits: 0xffff)], "")));
+        Assert.Equal(100, Check(first, first)!.Score);
+        Assert.Equal(0, calls);
+
+        var album = Check(new([resized, other], ""), new([other, original], ""))!;
+        Assert.Equal(99.7, album.Score);
+        Assert.Equal(90.625, album.Pairs[0].OriginalPdq);
+        Assert.Null(album.Pairs[1].OriginalPdq);
+        Assert.Null(Check(new([resized, resized], ""), new([other, original], "")));
+        pixels = 98.99;
+        Assert.Null(Check(next, first));
+        pixels = 99;
+        Assert.Equal(99, Check(next, first)!.Score);
+    }
+
+    [Fact]
     public void DistinctItemsCannotReuseTheOnlyEligibleImage()
     {
         var current = new PostContext([Image(1), Image(2)], "");

@@ -110,11 +110,15 @@ public sealed class OllamaClientTests : IDisposable
         {
             Assert.Contains("single most important phrase or value", prompt);
             Assert.Contains("80 characters", prompt);
+            Assert.Contains("Prefer the main headline or question", prompt);
+            Assert.Contains("Ignore map labels, reactions", prompt);
             Assert.DoesNotContain("1000", prompt.Replace(",", ""));
         }
         else
         {
             Assert.Contains("1000", prompt.Replace(",", ""));
+            Assert.Contains("For maps, copy only the main title or question", prompt);
+            Assert.Contains("Skip region labels and repeated answers", prompt);
             Assert.Matches("(?i)counter|votes|likes|views", prompt);
         }
         if (isVideo) Assert.Contains("video frames in time order", prompt);
@@ -126,6 +130,7 @@ public sealed class OllamaClientTests : IDisposable
     [InlineData("1 1 725 ", false)]
     [InlineData("1 1 725 ", true)]
     [InlineData("1N5822 ", true)]
+    [InlineData("YES\n", true)]
     public async Task RejectsRepetitionLoopsAndContinuesTheBatch(string sequence, bool truncated)
     {
         string loop = JsonSerializer.Serialize(new
@@ -142,15 +147,48 @@ public sealed class OllamaClientTests : IDisposable
         var saved = new List<long>();
         var failed = new List<long>();
         await new OllamaClient(http, settings).ProcessBatchAsync([Item(1), Item(2)],
-            (item, _) => saved.Add(item.Id), (item, details, _) =>
+            (item, _) => saved.Add(item.Id), (item, details, retries) =>
             {
                 Assert.Contains("issue=repetitive-output", details);
                 Assert.DoesNotContain("SECRET", details);
+                if (truncated)
+                {
+                    Assert.Contains("stage=model-json", details);
+                    Assert.Contains("doneReason=length", details);
+                    Assert.True(item.Failures < retries);
+                }
                 failed.Add(item.Id);
             }, default);
         Assert.Equal(1, Assert.Single(failed));
         Assert.Equal(2, Assert.Single(saved));
         AssertUnloaded();
+    }
+
+    [Fact]
+    public async Task CompleteMapAnswerKeepsTheQuestionAndDistinctLabelsBeyondTheStorageLimit()
+    {
+        const string question = "WHICH REGIONS HAVE RAIL SERVICE?";
+        var text = question + "\n" + string.Concat(Enumerable.Repeat("YES\n", 473)) + "NO\nYES\nNO";
+        server.Respond = _ => FakeServer.Chat(JsonSerializer.Serialize(new
+        {
+            description = "A map.", extracted_text = text
+        }));
+        var saved = new List<string>();
+        await new OllamaClient(http, settings).ProcessBatchAsync([Item(467)],
+            (_, result) => saved.Add(result.ExtractedText), UnexpectedFailure, default);
+        Assert.Equal(question + "\nYES\nNO", Assert.Single(saved));
+        Assert.Single(server.Requests, request => request.Path == "/api/chat");
+    }
+
+    [Theory]
+    [InlineData("YES YES YES YES NO NO NO NO NO", "YES NO")]
+    [InlineData("Так\tТАК так ТаК ні НІ ні Ні", "Так ні")]
+    [InlineData("Very very very important", "Very very very important")]
+    [InlineData("2026 2026 2026 2026 12V 12V 12V 12V", "2026 2026 2026 2026 12V 12V 12V 12V")]
+    [InlineData("YES NO YES NO YES NO YES NO", "YES NO YES NO YES NO YES NO")]
+    public void CollapsesOnlyRunsOfFourOrMoreConsecutiveWords(string input, string expected)
+    {
+        Assert.Equal(expected, OllamaText.DeduplicateText(input));
     }
 
     [Fact]
@@ -182,7 +220,7 @@ public sealed class OllamaClientTests : IDisposable
     [Fact]
     public void KeepsDistinctLabelsAndRemovesRepeatedLines()
     {
-        Assert.Equal("12V → 5V\n1N5822\n470", OllamaText.Clean(" 12V → 5V\r\n1N5822\n470\n1N5822  "));
+        Assert.Equal("12V → 5V\n1N5822\n470", OllamaText.DeduplicateText(" 12V → 5V\r\n1N5822\n470\n1N5822  "));
     }
 
     [Fact]

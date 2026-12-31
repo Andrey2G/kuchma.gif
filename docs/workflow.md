@@ -44,7 +44,16 @@ flowchart TD
 
 ### Photo matching
 
-Identical files score 100%. Otherwise, both PDQ fingerprints need a quality score of at least 50 and a similarity of at least 95% with the [default settings](configuration.md#matching).
+Identical files score 100%. For different files, both PDQ fingerprints must pass the [quality check](configuration.md#matching) (50 by default). A PDQ score at or above the configured photo threshold (95% by default) qualifies immediately.
+
+Resizing a photo and trimming a narrow border can change its fingerprint. When PDQ reaches 90% but falls short of the configured threshold, Kuchma checks the saved photos directly.
+
+1. Verify both files against their saved SHA-256 hashes. Each must be opaque and at least 256 pixels on both sides. The aspect ratios must agree within 2%.
+2. Compare brightness across rows and columns to align the photos, allowing up to 1% off each edge.
+3. Divide the overlap into a 64 × 64 grid. Compare the mean red, green and blue values in each cell. A difference above 32 out of 255 in any channel of any cell rejects the pair. This helps catch edits such as a changed word on a meme.
+4. Subtract the average absolute channel difference, expressed as a percentage of 255, from 100%. This score must reach **both 99% and the configured photo threshold**.
+
+The log shows both scores for an [aligned match](troubleshooting.md#why-did-these-posts-match). Small details can still disappear in a cell average. If a file has expired, only SHA-256 and PDQ are available, including when rechecking a queued reply. The same caption and album checks apply to all three methods.
 
 ## Standalone links
 
@@ -86,7 +95,9 @@ Audio has no effect on visual similarity. Brief edits between samples can go unn
 
 Ollama receives an image or one preview of up to six video frames in time order. Kuchma asks for a short description and relevant text in the original language, including captions, comments, dates and technical labels. The prompt asks the model to skip interface elements, usernames and reaction counters.
 
-For a complete answer, Kuchma keeps the first occurrence of each part code such as `1N5822`, including across lines. It rejects remaining repetition loops, removes duplicate lines and saves up to 1,000 characters of extracted text. Different suffixes such as `1N5822-A` stay distinct.
+For maps, the prompt prioritizes the title or question over repeated labels. For a complete answer, Kuchma removes duplicate lines and collapses runs of four or more copies of the same word (2–32 letters). Short emphasis and numbers such as dates are preserved. It keeps the first occurrence of each part code such as `1N5822`, including across lines. Different suffixes such as `1N5822-A` stay distinct.
+
+Kuchma checks the cleaned answer for remaining repetition loops before saving up to 1,000 characters of extracted text. An incomplete JSON answer goes through the [retry process](troubleshooting.md#retry-failed-ollama-images). After a loop the retry asks for a single phrase, preferably the main headline or question.
 
 Kuchma reuses results for identical files in the same chat, loads the model only for pending work and unloads it after each batch by default.
 

@@ -97,7 +97,8 @@ internal sealed partial class Store
             row.GetInt32("pdq_quality"));
         VideoFingerprint? video = row.IsDBNull("duration") ? null :
             new(row.GetDouble("duration"), JsonSerializer.Deserialize<VideoFrame[]>(row.GetString("frames"))!);
-        return new(hash, video, row.GetInt32("member_message_id"));
+        return new(hash, video, row.GetInt32("member_message_id"),
+            row.IsDBNull("file_path") ? null : row.GetString("file_path"));
     }
 
     // Members arriving after a quiet poll extend the same post, even after a restart.
@@ -105,7 +106,7 @@ internal sealed partial class Store
     {
         using var query = Command("""
             SELECT p.message_id AS post_message_id, p.caption, p.posted_at, p.random_id, p.reply_status, p.album_id,
-                   m.message_id AS member_message_id, i.sha256, i.pdq_hash, i.pdq_quality, v.duration, v.frames
+                   m.message_id AS member_message_id, i.sha256, i.pdq_hash, i.pdq_quality, i.file_path, v.duration, v.frames
             FROM posts p JOIN post_items m ON m.chat_id=p.chat_id AND m.post_id=p.message_id
             LEFT JOIN images i ON i.chat_id=m.chat_id AND i.message_id=m.message_id
             LEFT JOIN videos v ON v.image_id=i.id
@@ -135,10 +136,30 @@ internal sealed partial class Store
 
     public PostMatch? FindPost(Post post, PostContext context, Settings settings)
     {
+        double? AlignPhotos(PostMedia current, PostMedia earlier)
+        {
+            if (current.RelativePath == null || earlier.RelativePath == null) return null;
+            try
+            {
+                string root = settings.Storage.Images;
+                var a = ImagePath(root, post.ChatId, current.MessageId, current.RelativePath);
+                var b = ImagePath(root, post.ChatId, earlier.MessageId, earlier.RelativePath);
+                if (new FileInfo(a).LinkTarget != null || new FileInfo(b).LinkTarget != null) return null;
+                return PhotoAlignment.Similarity(a, current.Hash.Sha256, b, earlier.Hash.Sha256);
+            }
+            catch (Exception error) when (error is InvalidDataException or IOException or UnauthorizedAccessException)
+            {
+                // Retention or damage to an old file must not prevent processing a new post.
+                Log.Debug("Photo alignment unavailable chat={ChatId} message={MessageId} previousMessage={PreviousMessageId} ({Reason})",
+                    post.ChatId, current.MessageId, earlier.MessageId, error.GetType().Name);
+                return null;
+            }
+        }
+
         int videos = context.Media.Count(m => m.Video != null);
         using var query = Command("""
             SELECT p.message_id AS post_message_id, p.caption, m.message_id AS member_message_id,
-                   i.sha256, i.pdq_hash, i.pdq_quality, v.duration, v.frames
+                   i.sha256, i.pdq_hash, i.pdq_quality, i.file_path, v.duration, v.frames
             FROM posts p
             JOIN post_items m ON m.chat_id=p.chat_id AND m.post_id=p.message_id
             JOIN images i ON i.chat_id=m.chat_id AND i.message_id=m.message_id
@@ -164,7 +185,7 @@ internal sealed partial class Store
             } while (more && rows.GetInt32("post_message_id") == id);
 
             var earlier = new PostContext(media.ToArray(), caption);
-            var comparison = PostMatcher.Compare(context, earlier, settings.Matching, settings.Video);
+            var comparison = PostMatcher.Compare(context, earlier, settings.Matching, settings.Video, AlignPhotos);
             if (comparison == null)
                 continue;
             if (first != null) return first with { IsRepeat = true };
@@ -187,6 +208,8 @@ internal sealed partial class Store
             string ids = $"{pair.Current.MessageId}->{pair.Earlier.MessageId}";
             if (pair.Current.Hash.Sha256.AsSpan().SequenceEqual(pair.Earlier.Hash.Sha256))
                 return $"{type} {ids} identical SHA-256 100%";
+            if (pair.OriginalPdq is double pdq)
+                return FormattableString.Invariant($"image {ids} aligned pixels {pair.Score:0.##}% (min {PhotoAlignment.Threshold(settings.Matching):0.##}%, PDQ {pdq:0.###}%)");
             string method = video ? "sampled frame PDQ" : "PDQ";
             double threshold = video ? settings.Video.SimilarityThreshold : settings.Matching.SimilarityThreshold;
             return FormattableString.Invariant($"{type} {ids} {method} {pair.Score:0.##}% (min {threshold:0.##}%)");
@@ -201,7 +224,8 @@ internal sealed partial class Store
         var (root, previousCaption, previousCount, previousRandom, sent) = first.AlbumId == null
             ? (first, "", 0, (long?)null, false) : ReadPost(first, media);
         foreach (var part in parts)
-            if (part.File is { } file) media.Add(new(file.Hash, file.Video?.Fingerprint, part.Message.MessageId));
+            if (part.File is { } file)
+                media.Add(new(file.Hash, file.Video?.Fingerprint, part.Message.MessageId, file.Image.RelativePath));
         int videos = media.Count(m => m.Video != null), images = media.Count - videos;
         bool complete = media.Count == previousCount + parts.Count && (root.AlbumId == null || media.Count > 1);
         string caption = string.Join(' ', parts.Select(p => p.Caption).Prepend(previousCaption).Where(s => s.Length > 0));

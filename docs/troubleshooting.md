@@ -36,6 +36,7 @@ pairs=[image 102->43 identical SHA-256 100%, image 103->41 PDQ 98.44% (min 95%)]
 The album starts at message 102. Its first photo is identical to photo 43 in the earlier album starting at 41. The second photo matches photo 41 visually. The caption sets the overall score of 95%.
 
 - `pairs` lists current → earlier Telegram message IDs. SHA-256 indicates identical files. PDQ measures visual similarity for photos or sampled video frames. Even a 100% PDQ score can come from different files.
+- `aligned pixels 99.78% (min 99%, PDQ 90.625%)` means the original fingerprint fell below the photo threshold, but a [comparison of the saved photos](workflow.md#photo-matching) after aligning their edges passed. This works before Ollama runs.
 - `caption` shows the wording score, `identical-normalized-text`, `both-empty` or `disabled`.
 - Standalone text entries report identical normalized wording or counts of shared three-word phrases and the totals for each message.
 - `reason=exact-url` identifies a repeated link. `linkIndex=2` means the second distinct eligible destination in the current message. Match logs omit the URL itself and the message body.
@@ -50,7 +51,7 @@ The album starts at message 102. Its first photo is identical to photo 43 in the
 | `stage=response-json` | Kuchma could not read the Ollama API response or find the message content. |
 | `stage=model-json` | The model’s answer could not be parsed as the expected JSON. `jsonLine` and `jsonByte` locate the error. |
 | `doneReason=length` | Generation hit a limit. Compare generated `tokens` with `maxTokens`. Ollama also reports input tokens as `promptTokens` when available. |
-| `issue=repetitive-output` | A short sequence repeats at least six times in a row over at least 48 characters. On the next attempt, Kuchma asks for just the most important phrase or value, up to 80 characters. The normal retry limit still applies. |
+| `issue=repetitive-output` | A short sequence repeats at least six times in a row over at least 48 characters in a broken response or after cleanup. The next attempt asks for one phrase or value of up to 80 characters, prioritizing the headline or question. The normal retry limit still applies. |
 | `responseBytes` | UTF-8 size of the full Ollama response text, including its metadata. |
 | `contentBytes`, `contentChars` | Size of the model’s answer inside `message.content`, in UTF-8 bytes and UTF-16 code units respectively. |
 | `stage=validation` | The JSON was readable but a required field was missing, invalid or repetitive. Check `issue`. |
@@ -71,23 +72,23 @@ The command resets the retry count in SQLite. If the last answer looped, the wor
 
 ### Inspect successful JSON
 
-With `Ollama.LogSuccessfulResponses` enabled by default, each saved analysis logs the original `message.content` from Ollama at `Information` level. Look for `successfulJson=` in the `Ollama analysis saved` line. This shows the model's answer before Kuchma removes duplicates and limits the saved text. Cached results make no new request.
+With `Ollama.LogSuccessfulResponses` enabled by default, each saved analysis logs the original `message.content` as `successfulJson=` at `Information` level. When Kuchma collapses runs of repeated labels for display, the field becomes `successfulJsonPreview=`. Size and token counts always describe the original answer. Cached results make no new request.
 
 ```bash
-grep -F ' successfulJson=' logs/kuchma.log | tail -n 1
+grep -F ' successfulJson' logs/kuchma.log | tail -n 1
 ```
 
 Kuchma escapes quotes and line breaks to keep the response on one line. To keep private chat content out of future logs, set both `Ollama.LogSuccessfulResponses` and `Ollama.LogFailedResponses` to `false` and restart.
 
 ### Inspect failed JSON
 
-Set `Ollama.LogFailedResponses` to `true` and restart the worker. On the next parsing or validation failure, look for `failedJson=` at the end of the warning or error.
+Set `Ollama.LogFailedResponses` to `true` and restart the worker. Look for `failedJson=` or `failedJsonPreview=` at the end of the next parsing or validation warning or error.
 
 ```bash
-grep -F ' failedJson=' logs/kuchma.log | tail -n 1
+grep -F ' failedJson' logs/kuchma.log | tail -n 1
 ```
 
-For `stage=model-json` or `stage=validation`, the field contains the complete text the model returned, even if it ends mid-sentence. For `stage=response-json`, it contains the outer response text. Quotes and line breaks are escaped to keep each entry on one line.
+For `stage=model-json` or `stage=validation`, `failedJson` contains the model's answer, even if it ends mid-sentence. For `stage=response-json`, it contains the outer response text. A preview shows one copy of each repeated label run. Kuchma still rejects truncated JSON and keeps response text out of SQLite retry details.
 
 For loops, start with `Ollama.RepeatPenalty` set to `1.15` and `Ollama.MaxTokens` set to `1024`. If useful text is cut off at `maxTokens`, consider raising `Ollama.MaxTokens` while keeping it below `Ollama.ContextLength`. Restart after changes.
 

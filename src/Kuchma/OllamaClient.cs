@@ -52,7 +52,7 @@ internal sealed class OllamaClient(HttpClient http, OllamaSettings settings)
                     fail(item, details, settings.MaxRetries);
                     // Keep private model output out of SQLite's analysis_last_error.
                     if (settings.LogFailedResponses && diagnostics.FailedJson is { } json)
-                        details += $" failedJson={JsonSerializer.Serialize(json, LogJson)}";
+                        details += ResponseLog("failedJson", json);
                     bool exhausted = item.Failures >= settings.MaxRetries;
                     if (exhausted) failed++;
                     Log.Write(exhausted ? LogEventLevel.Error : LogEventLevel.Warning,
@@ -65,9 +65,9 @@ internal sealed class OllamaClient(HttpClient http, OllamaSettings settings)
                 saved++;
                 var level = settings.LogSuccessfulResponses || item.Failures > 0 ? LogEventLevel.Information : LogEventLevel.Debug;
                 if (!Log.IsEnabled(level)) continue;
-                // Log the original answer, before OCR cleanup, only after the save succeeds.
+                // Log only after the save succeeds.
                 var response = settings.LogSuccessfulResponses && diagnostics.Reply?.Message?.Content is { } content
-                    ? diagnostics.ResponseDetails(settings.MaxTokens) + $" successfulJson={JsonSerializer.Serialize(content, LogJson)}"
+                    ? diagnostics.ResponseDetails(settings.MaxTokens) + ResponseLog("successfulJson", content)
                     : "";
                 Log.Write(level, "Ollama analysis saved for image={ImageId} attempt={Attempt} elapsed={ElapsedMs} ms{Details:l}",
                     item.Id, item.Failures + 1, analysis.ElapsedMilliseconds, response);
@@ -81,6 +81,13 @@ internal sealed class OllamaClient(HttpClient http, OllamaSettings settings)
             Log.Information("Ollama batch ended saved={Saved} pending={Pending} failed={Failed} elapsed={ElapsedMs} ms",
                 saved, items.Count - saved - failed, failed, batch.ElapsedMilliseconds);
         }
+    }
+
+    private static string ResponseLog(string field, string content)
+    {
+        var preview = OllamaText.CollapseLabels(content);
+        if (preview != content) field += "Preview";
+        return $" {field}={JsonSerializer.Serialize(preview, LogJson)}";
     }
 
     private async Task<bool> SetModelAsync(bool unload, CancellationToken cancellationToken)
@@ -218,13 +225,15 @@ internal sealed class OllamaClient(HttpClient http, OllamaSettings settings)
             diagnostics.Issue = string.IsNullOrWhiteSpace(result?.Description) ? "missing-description" : "missing-extracted-text";
             throw new InvalidDataException();
         }
-        var text = OllamaText.DeduplicateParts(result.ExtractedText);
+        // Remove repeated labels before looking for loops inside a line, but check the
+        // entire remaining answer before applying the storage limit.
+        var text = OllamaText.DeduplicateText(result.ExtractedText);
         if (OllamaText.HasLoop(result.Description) || OllamaText.HasLoop(text))
         {
             diagnostics.Issue = OllamaText.RepetitionIssue;
             throw new InvalidDataException();
         }
-        return result with { ExtractedText = OllamaText.Clean(text) };
+        return result with { ExtractedText = OllamaText.LimitLength(text) };
     }
 
     private byte[] PrepareImage(string path)

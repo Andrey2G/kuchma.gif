@@ -393,6 +393,58 @@ public sealed class LoggingTests : IDisposable
     }
 
     [Fact]
+    public async Task RepeatedMapLabelsUseCompactPreviewsWithOriginalSizesAndPrivateRetryDetails()
+    {
+        var path = Path.Combine(folder.FullName, "map.jpg");
+        await using (var output = File.Create(path))
+            await new WorkerTests.Source().DownloadAsync(new Message(), output, default);
+        string truncated = "{\"description\":\"A map.\",\"extracted_text\":\"QUESTION?" +
+            string.Concat(Enumerable.Repeat("\\nYES", 473));
+        string complete = truncated + "\\nNO\"}";
+        var server = new OllamaClientTests.FakeServer
+        {
+            Respond = n => n == 2
+                ? new HttpResponseMessage { Content = JsonContent.Create(new
+                    { message = new { content = truncated }, done_reason = "length", eval_count = 1024 }) }
+                : OllamaClientTests.FakeServer.Chat(complete)
+        };
+        using var http = new HttpClient(server);
+        var client = new OllamaClient(http, new() { Enabled = true, LogFailedResponses = true });
+        var item = new AnalysisItem(467, -1, path, []);
+        var original = Log.Logger;
+        using var logger = Options.CreateLogger();
+        Log.Logger = logger;
+        try
+        {
+            await client.ProcessBatchAsync([item], (_, _) => Assert.Fail(), (_, details, _) =>
+            {
+                Assert.Contains("issue=repetitive-output", details);
+                Assert.DoesNotContain("QUESTION", details);
+            }, default);
+            await client.ProcessBatchAsync([item with { Failures = 1, AfterRepetition = true }],
+                (_, result) => Assert.Equal("QUESTION?\nYES\nNO", result.ExtractedText),
+                (_, details, _) => Assert.Fail(details), default);
+        }
+        finally
+        {
+            Log.Logger = original;
+        }
+
+        var lines = File.ReadAllLines(PathToLog);
+        var failed = Assert.Single(lines, l => l.Contains(" failedJsonPreview="));
+        Assert.Contains("doneReason=length tokens=1024", failed);
+        Assert.Contains($"contentChars={truncated.Length} ", failed);
+        var saved = Assert.Single(lines, l => l.Contains(" successfulJsonPreview="));
+        Assert.Contains($"contentChars={complete.Length} ", saved);
+        Assert.Contains("NO", saved);
+        Assert.All(new[] { failed, saved }, line =>
+        {
+            Assert.Contains("QUESTION?", line);
+            Assert.Equal(2, line.Split("YES").Length);
+        });
+    }
+
+    [Fact]
     public async Task OptInLogsExactFailedJsonOnOneLineWithoutSavingItToRetryDetails()
     {
         var path = Path.Combine(folder.FullName, "image.jpg");
